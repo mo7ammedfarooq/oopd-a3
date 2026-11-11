@@ -59,6 +59,14 @@ struct Parameters {
 
     bool fixedDays = false;
     string outputFile = "results.csv";
+
+    bool sweepMode = false;
+    vector<double> sweepBetas{0.04, 0.08, 0.12};
+    vector<double> sweepVaccinations{0.0, 0.2};
+    vector<uint64_t> sweepSeeds{1, 2, 3};
+    int sweepWorkers = 4;
+    int sweepTimeLimitSeconds = 0;
+    string sweepOutput = "sweep_results.csv";
 };
 
 // -------------------- DETERMINISTIC RANDOM --------------------
@@ -198,6 +206,20 @@ string snapshotFilename(int day) {
     name << "snapshot_day_" << setw(4) << setfill('0') << day << ".ppm";
     return name.str();
 }
+
+// -------------------- C2 PARAMETER SWEEP SUMMARY --------------------
+
+struct RunSummary {
+    int runId = 0;
+    double beta = 0.0;
+    double vaccinatedFraction = 0.0;
+    uint64_t seed = 0;
+    double peakInfectedFraction = 0.0;
+    int peakDay = 0;
+    long long totalInfected = 0;
+    long long totalDeaths = 0;
+    int daysRun = 0;
+};
 
 // -------------------- SIMULATION --------------------
 
@@ -502,6 +524,50 @@ public:
         return combineCounts(partial);
     }
 
+    // Run one independent simulation and return its C2 summary.
+    // A sweep worker runs one simulation at a time; within that simulation
+    // each day is updated sequentially to avoid nested thread oversubscription.
+    RunSummary runForSweep(int runId) {
+        RunSummary summary;
+        summary.runId = runId;
+        summary.beta = params.beta;
+        summary.vaccinatedFraction = params.vaccinatedFraction;
+        summary.seed = params.seed;
+
+        Counts counts = countPopulation(current);
+        summary.peakInfectedFraction =
+            static_cast<double>(counts.I) / static_cast<double>(totalCells);
+        summary.peakDay = 0;
+        summary.totalInfected = counts.I;
+        summary.totalDeaths = counts.D;
+
+        for (int day = 1; day <= params.days; ++day) {
+            double betaEff = params.beta * params.maskFactor;
+            if (lockdownActive) betaEff *= params.lockdownFactor;
+
+            Counts nextCounts = updateRegion(0, N, 0, N, day, betaEff);
+            current.swap(next);
+            counts = nextCounts;
+            summary.daysRun = day;
+
+            double infectedFraction =
+                static_cast<double>(counts.I) / static_cast<double>(totalCells);
+            if (infectedFraction > summary.peakInfectedFraction) {
+                summary.peakInfectedFraction = infectedFraction;
+                summary.peakDay = day;
+            }
+
+            // Everyone infected at the end is part of the cumulative total;
+            // recovered and dead people were infected previously.
+            summary.totalInfected = counts.I + counts.R + counts.D;
+            summary.totalDeaths = counts.D;
+
+            updateLockdown(counts);
+            if (counts.I == 0 && !params.fixedDays) break;
+        }
+        return summary;
+    }
+
     void run() {
         ofstream csv(params.outputFile);
         if (!csv.is_open()) {
@@ -588,6 +654,249 @@ public:
     }
 };
 
+// -------------------- C2 ASYNCHRONOUS PARAMETER SWEEP --------------------
+
+struct SweepRun {
+    int runId;
+    double beta;
+    double vaccination;
+    uint64_t seed;
+};
+
+struct SweepCompletion {
+    RunSummary summary;
+    string error;
+};
+
+void runParameterSweep(const Parameters& base) {
+    vector<SweepRun> runs;
+    int nextId = 1;
+    for (double beta : base.sweepBetas) {
+        for (double vaccination : base.sweepVaccinations) {
+            for (uint64_t seed : base.sweepSeeds) {
+                runs.push_back({nextId++, beta, vaccination, seed});
+            }
+        }
+    }
+
+    if (runs.empty()) throw runtime_error("Parameter sweep has no runs.");
+
+    ofstream csv(base.sweepOutput);
+    if (!csv.is_open()) throw runtime_error("Could not open sweep results CSV.");
+    csv << "run_id,beta,vaccinated_fraction,seed,peak_infected_fraction,"
+           "peak_day,total_infected,total_deaths,days\n";
+
+    cout << "Starting asynchronous parameter sweep: " << runs.size()
+         << " independent runs\n";
+    cout << "Sweep workers: " << base.sweepWorkers << "\n";
+    if (base.sweepTimeLimitSeconds > 0) {
+        cout << "Time limit: " << base.sweepTimeLimitSeconds << " seconds\n";
+    } else {
+        cout << "Time limit: none\n";
+    }
+
+    mutex sharedMutex;
+    condition_variable sharedCondition;
+    queue<int> waiting;
+    queue<SweepCompletion> completed;
+    vector<bool> started(runs.size(), false);
+    bool stopStarting = false;
+    int active = 0;
+    auto deadline = chrono::steady_clock::time_point::max();
+    if (base.sweepTimeLimitSeconds > 0) {
+        deadline = chrono::steady_clock::now() +
+                   chrono::seconds(base.sweepTimeLimitSeconds);
+    }
+
+    for (size_t i = 0; i < runs.size(); ++i) waiting.push(static_cast<int>(i));
+
+    auto worker = [&]() {
+        while (true) {
+            int index = -1;
+            {
+                unique_lock<mutex> lock(sharedMutex);
+                sharedCondition.wait(lock, [&]() {
+                    return stopStarting || !waiting.empty();
+                });
+                if (base.sweepTimeLimitSeconds > 0 &&
+                    chrono::steady_clock::now() >= deadline) {
+                    stopStarting = true;
+                }
+                if (stopStarting || waiting.empty()) return;
+                index = waiting.front();
+                waiting.pop();
+                started[static_cast<size_t>(index)] = true;
+                ++active;
+            }
+
+            SweepCompletion result;
+            try {
+                Parameters runParams = base;
+                runParams.sweepMode = false;
+                runParams.beta = runs[static_cast<size_t>(index)].beta;
+                runParams.vaccinatedFraction = runs[static_cast<size_t>(index)].vaccination;
+                runParams.seed = runs[static_cast<size_t>(index)].seed;
+                runParams.snapshotMode = "none";
+                runParams.snapshotEvery = 0;
+                Simulation simulation(runParams);
+                result.summary = simulation.runForSweep(runs[static_cast<size_t>(index)].runId);
+            } catch (const exception& e) {
+                result.error = e.what();
+                result.summary.runId = runs[static_cast<size_t>(index)].runId;
+                result.summary.beta = runs[static_cast<size_t>(index)].beta;
+                result.summary.vaccinatedFraction = runs[static_cast<size_t>(index)].vaccination;
+                result.summary.seed = runs[static_cast<size_t>(index)].seed;
+            } catch (...) {
+                result.error = "unknown error";
+            }
+
+            {
+                lock_guard<mutex> lock(sharedMutex);
+                completed.push(move(result));
+                --active;
+            }
+            sharedCondition.notify_all();
+        }
+    };
+
+    vector<thread> workers;
+    for (int i = 0; i < min(base.sweepWorkers, static_cast<int>(runs.size())); ++i) {
+        workers.emplace_back(worker);
+    }
+
+    int completedCount = 0;
+    bool deadlineReached = false;
+    while (completedCount < static_cast<int>(runs.size())) {
+        SweepCompletion result;
+        bool haveResult = false;
+        {
+            unique_lock<mutex> lock(sharedMutex);
+            if (base.sweepTimeLimitSeconds > 0 && !deadlineReached) {
+                sharedCondition.wait_until(lock, deadline, [&]() {
+                    return !completed.empty() ||
+                           (active == 0 && (stopStarting || waiting.empty()));
+                });
+                if (chrono::steady_clock::now() >= deadline) {
+                    deadlineReached = true;
+                    stopStarting = true;
+                }
+            } else {
+                sharedCondition.wait(lock, [&]() {
+                    return !completed.empty() ||
+                           (active == 0 && (stopStarting || waiting.empty()));
+                });
+            }
+
+            if (!completed.empty()) {
+                result = move(completed.front());
+                completed.pop();
+                haveResult = true;
+            } else if (active == 0 && (stopStarting || waiting.empty())) {
+                break;
+            }
+        }
+
+        if (deadlineReached) sharedCondition.notify_all();
+
+        if (haveResult) {
+            ++completedCount;
+            if (result.error.empty()) {
+                const RunSummary& r = result.summary;
+                csv << r.runId << "," << setprecision(8) << r.beta << ","
+                    << r.vaccinatedFraction << "," << r.seed << ","
+                    << r.peakInfectedFraction << "," << r.peakDay << ","
+                    << r.totalInfected << "," << r.totalDeaths << ","
+                    << r.daysRun << "\n";
+                csv.flush();
+                cout << "Run " << r.runId << " completed: " << completedCount
+                     << "/" << runs.size() << " runs done\n";
+            } else {
+                cerr << "Run " << result.summary.runId << " failed: "
+                     << result.error << "\n";
+                cout << completedCount << "/" << runs.size() << " runs done\n";
+            }
+        }
+    }
+
+    {
+        lock_guard<mutex> lock(sharedMutex);
+        stopStarting = true;
+    }
+    sharedCondition.notify_all();
+    for (thread& t : workers) if (t.joinable()) t.join();
+
+    // Drain any completion that arrived as workers were shutting down.
+    while (true) {
+        SweepCompletion result;
+        {
+            lock_guard<mutex> lock(sharedMutex);
+            if (completed.empty()) break;
+            result = move(completed.front());
+            completed.pop();
+        }
+        ++completedCount;
+        if (result.error.empty()) {
+            const RunSummary& r = result.summary;
+            csv << r.runId << "," << setprecision(8) << r.beta << ","
+                << r.vaccinatedFraction << "," << r.seed << ","
+                << r.peakInfectedFraction << "," << r.peakDay << ","
+                << r.totalInfected << "," << r.totalDeaths << ","
+                << r.daysRun << "\n";
+            csv.flush();
+        }
+    }
+
+    vector<int> missing;
+    for (size_t i = 0; i < runs.size(); ++i) {
+        if (!started[i]) missing.push_back(runs[i].runId);
+    }
+
+    csv.close();
+    cout << "\nParameter sweep finished. Completed: " << completedCount
+         << "/" << runs.size() << "\n";
+    cout << "Results CSV: " << base.sweepOutput << "\n";
+    if (!missing.empty()) {
+        cout << "Runs not started (cancelled after time limit): ";
+        for (size_t i = 0; i < missing.size(); ++i) {
+            if (i) cout << ", ";
+            cout << missing[i];
+        }
+        cout << "\n";
+    } else {
+        cout << "Missing runs: none\n";
+    }
+}
+
+vector<double> parseDoubleList(const string& value) {
+    vector<double> values;
+    stringstream stream(value);
+    string item;
+    while (getline(stream, item, ',')) {
+        if (item.empty()) throw runtime_error("Empty value in sweep list.");
+        size_t used = 0;
+        double parsed = stod(item, &used);
+        if (used != item.size()) throw runtime_error("Invalid number in sweep list: " + item);
+        values.push_back(parsed);
+    }
+    if (values.empty()) throw runtime_error("Sweep list cannot be empty.");
+    return values;
+}
+
+vector<uint64_t> parseSeedList(const string& value) {
+    vector<uint64_t> values;
+    stringstream stream(value);
+    string item;
+    while (getline(stream, item, ',')) {
+        if (item.empty() || item[0] == '-') throw runtime_error("Invalid seed in sweep list.");
+        size_t used = 0;
+        unsigned long long parsed = stoull(item, &used);
+        if (used != item.size()) throw runtime_error("Invalid seed in sweep list: " + item);
+        values.push_back(static_cast<uint64_t>(parsed));
+    }
+    if (values.empty()) throw runtime_error("Seed list cannot be empty.");
+    return values;
+}
+
 // -------------------- COMMAND-LINE ARGUMENTS --------------------
 
 void printHelp() {
@@ -620,6 +929,14 @@ Options:
   --io-latency VALUE        Artificial write delay in milliseconds (default: 0)
   --output VALUE            CSV output filename (default: results.csv)
   --fixed-days              Run all requested days, even if I becomes zero
+
+  --sweep                   Run the asynchronous C2 parameter sweep
+  --sweep-beta LIST         Comma-separated beta values (default: 0.04,0.08,0.12)
+  --sweep-v LIST            Comma-separated vaccination fractions (default: 0,0.2)
+  --sweep-seeds LIST        Comma-separated seeds (default: 1,2,3)
+  --sweep-workers VALUE     Concurrent independent runs (default: 4)
+  --sweep-time-limit VALUE  Time limit in seconds; 0 means unlimited
+  --sweep-output VALUE      Sweep results CSV (default: sweep_results.csv)
   --help                    Display this help
 )";
 }
@@ -636,6 +953,10 @@ Parameters parseArguments(int argc, char* argv[]) {
         }
         if (option == "--fixed-days") {
             p.fixedDays = true;
+            continue;
+        }
+        if (option == "--sweep") {
+            p.sweepMode = true;
             continue;
         }
 
@@ -664,10 +985,18 @@ Parameters parseArguments(int argc, char* argv[]) {
         else if (option == "--max-pending") ss >> p.maxPending;
         else if (option == "--io-latency") ss >> p.ioLatencyMs;
         else if (option == "--output") p.outputFile = value;
+        else if (option == "--sweep-beta") p.sweepBetas = parseDoubleList(value);
+        else if (option == "--sweep-v") p.sweepVaccinations = parseDoubleList(value);
+        else if (option == "--sweep-seeds") p.sweepSeeds = parseSeedList(value);
+        else if (option == "--sweep-workers") ss >> p.sweepWorkers;
+        else if (option == "--sweep-time-limit") ss >> p.sweepTimeLimitSeconds;
+        else if (option == "--sweep-output") p.sweepOutput = value;
         else throw runtime_error("Unknown option: " + option);
 
         if (!ss && option != "--mode" && option != "--partition" &&
-            option != "--snapshot-mode" && option != "--output") {
+            option != "--snapshot-mode" && option != "--output" &&
+            option != "--sweep-beta" && option != "--sweep-v" &&
+            option != "--sweep-seeds" && option != "--sweep-output") {
             throw runtime_error("Invalid value for " + option);
         }
     }
@@ -675,7 +1004,8 @@ Parameters parseArguments(int argc, char* argv[]) {
     if (p.N <= 0 || p.N > 46340 || p.days < 0 ||
         p.infectiousDays <= 0 || p.initiallyInfected < 0 ||
         p.threads <= 0 || p.chunks <= 0 || p.snapshotEvery < 0 ||
-        p.maxPending <= 0 || p.ioLatencyMs < 0) {
+        p.maxPending <= 0 || p.ioLatencyMs < 0 ||
+        p.sweepWorkers <= 0 || p.sweepTimeLimitSeconds < 0) {
         throw runtime_error("Integer parameters are outside valid ranges.");
     }
 
@@ -704,6 +1034,12 @@ Parameters parseArguments(int argc, char* argv[]) {
     if (p.snapshotMode != "none" && p.snapshotEvery == 0) {
         throw runtime_error("Set --snapshot-every to a positive K when snapshots are enabled.");
     }
+    for (double value : p.sweepBetas) {
+        if (value < 0.0 || value > 1.0) throw runtime_error("Sweep beta values must be between 0 and 1.");
+    }
+    for (double value : p.sweepVaccinations) {
+        if (value < 0.0 || value > 1.0) throw runtime_error("Sweep vaccination values must be between 0 and 1.");
+    }
 
     return p;
 }
@@ -713,8 +1049,12 @@ Parameters parseArguments(int argc, char* argv[]) {
 int main(int argc, char* argv[]) {
     try {
         Parameters params = parseArguments(argc, argv);
-        Simulation simulation(params);
-        simulation.run();
+        if (params.sweepMode) {
+            runParameterSweep(params);
+        } else {
+            Simulation simulation(params);
+            simulation.run();
+        }
     } catch (const exception& e) {
         cerr << "Error: " << e.what() << "\n";
         return 1;
