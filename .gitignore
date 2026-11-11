@@ -1,0 +1,14 @@
+# Compiled executable
+pandemic
+
+# Generated CSV files
+*.csv
+
+# Build directories
+build/
+
+# macOS files
+.DS_Store
+
+# IDE files
+.vscode/
