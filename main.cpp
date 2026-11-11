@@ -1,4 +1,5 @@
 #include <iostream>
+#include <array>
 #include <vector>
 #include <string>
 #include <fstream>
@@ -15,6 +16,8 @@
 #include <condition_variable>
 #include <queue>
 #include <memory>
+#include <chrono>
+#include <deque>
 
 using namespace std;
 
@@ -50,7 +53,9 @@ struct Parameters {
     string partition = "strips"; // strips, blocks, interleaved
 
     int snapshotEvery = 0;
-    string snapshotMode = "none";
+    string snapshotMode = "none"; // none, blocking, async
+    int maxPending = 2;
+    int ioLatencyMs = 0;
 
     bool fixedDays = false;
     string outputFile = "results.csv";
@@ -149,6 +154,51 @@ public:
     ThreadPool& operator=(const ThreadPool&) = delete;
 };
 
+// -------------------- PPM SNAPSHOT WRITER --------------------
+
+// Each state has one fixed RGB colour.
+array<unsigned char, 3> stateColour(State state) {
+    switch (state) {
+        case State::Susceptible: return {220, 220, 220}; // light grey
+        case State::Infected:    return {230,  40,  40}; // red
+        case State::Recovered:   return { 40, 170,  70}; // green
+        case State::Vaccinated:  return { 40, 100, 220}; // blue
+        case State::Dead:        return { 20,  20,  20}; // black
+    }
+    return {0, 0, 0};
+}
+
+// Writes a binary PPM (P6) image. The grid passed here must not be
+// modified while this function is reading it.
+void writePPM(const vector<Person>& grid, int N,
+              const string& filename, int ioLatencyMs) {
+    if (ioLatencyMs > 0) {
+        this_thread::sleep_for(chrono::milliseconds(ioLatencyMs));
+    }
+
+    ofstream image(filename, ios::binary);
+    if (!image.is_open()) {
+        throw runtime_error("Could not open snapshot file: " + filename);
+    }
+
+    image << "P6\n" << N << " " << N << "\n255\n";
+
+    for (const Person& person : grid) {
+        auto rgb = stateColour(person.state);
+        image.write(reinterpret_cast<const char*>(rgb.data()), 3);
+    }
+
+    if (!image.good()) {
+        throw runtime_error("Failed while writing snapshot file: " + filename);
+    }
+}
+
+string snapshotFilename(int day) {
+    ostringstream name;
+    name << "snapshot_day_" << setw(4) << setfill('0') << day << ".ppm";
+    return name.str();
+}
+
 // -------------------- SIMULATION --------------------
 
 class Simulation {
@@ -159,6 +209,60 @@ private:
     vector<Person> current;
     vector<Person> next;
     bool lockdownActive = false;
+
+    using PendingSnapshot = pair<string, future<void>>;
+
+    void reportSnapshotResult(PendingSnapshot& pending) {
+        try {
+            pending.second.get();
+            cout << "Snapshot saved: " << pending.first << "\n";
+        } catch (const exception& e) {
+            cerr << "Snapshot write failed (" << pending.first
+                 << "): " << e.what() << "\n";
+        } catch (...) {
+            cerr << "Snapshot write failed (" << pending.first
+                 << "): unknown error\n";
+        }
+    }
+
+    void saveSnapshotBlocking(int day) {
+        string filename = snapshotFilename(day);
+        writePPM(current, N, filename, params.ioLatencyMs);
+        cout << "Snapshot saved: " << filename << "\n";
+    }
+
+    void submitSnapshotAsync(int day, deque<PendingSnapshot>& pending) {
+        // Enforce the limit before submitting another task. Waiting on the
+        // front of the deque means we wait for the oldest submitted write.
+        if (pending.size() >= static_cast<size_t>(params.maxPending)) {
+            reportSnapshotResult(pending.front());
+            pending.pop_front();
+        }
+
+        string filename = snapshotFilename(day);
+
+        // Copy the grid before the simulation can modify/swap it again.
+        vector<Person> snapshot = current;
+
+        future<void> result = async(
+            launch::async,
+            [snapshot = move(snapshot), n = N, filename,
+             latency = params.ioLatencyMs]() {
+                writePPM(snapshot, n, filename, latency);
+            }
+        );
+
+        pending.emplace_back(filename, move(result));
+        cout << "Snapshot queued: " << filename
+             << " (pending: " << pending.size() << ")\n";
+    }
+
+    void finishPendingSnapshots(deque<PendingSnapshot>& pending) {
+        while (!pending.empty()) {
+            reportSnapshotResult(pending.front());
+            pending.pop_front();
+        }
+    }
 
     size_t index(int row, int col) const {
         return static_cast<size_t>(row) * static_cast<size_t>(N) +
@@ -400,7 +504,9 @@ public:
 
     void run() {
         ofstream csv(params.outputFile);
-        if (!csv.is_open()) throw runtime_error("Could not open CSV output file.");
+        if (!csv.is_open()) {
+            throw runtime_error("Could not open CSV output file.");
+        }
 
         csv << "day,S,I,R,V,D,beta_eff,checksum\n";
 
@@ -412,7 +518,8 @@ public:
             << fixed << setprecision(8) << betaEff << ","
             << calculateChecksum() << "\n";
 
-        cout << "Starting " << (params.mode == "pool" ? "thread-pool" : "thread-per-day")
+        cout << "Starting "
+             << (params.mode == "pool" ? "thread-pool" : "thread-per-day")
              << " simulation...\n";
         cout << "Grid size: " << N << " x " << N << "\n";
         cout << "Partition: " << params.partition
@@ -420,10 +527,21 @@ public:
              << " | Threads: " << (params.mode == "pool" ? params.threads : params.chunks)
              << "\n";
 
+        if (params.snapshotMode != "none") {
+            cout << "Snapshot mode: " << params.snapshotMode
+                 << " | Every: " << params.snapshotEvery << " days\n";
+            if (params.snapshotMode == "async") {
+                cout << "Maximum pending writes: " << params.maxPending
+                     << " | I/O latency: " << params.ioLatencyMs << " ms\n";
+            }
+        }
+
         unique_ptr<ThreadPool> pool;
         if (params.mode == "pool") {
             pool = make_unique<ThreadPool>(params.threads);
         }
+
+        deque<PendingSnapshot> pendingSnapshots;
 
         for (int day = 1; day <= params.days; ++day) {
             betaEff = params.beta * params.maskFactor;
@@ -444,6 +562,16 @@ public:
                  << " I: " << counts.I << " R: " << counts.R
                  << " V: " << counts.V << " D: " << counts.D << "\n";
 
+            // Save snapshots after the day's grid update and before the next day.
+            if (params.snapshotEvery > 0 &&
+                day % params.snapshotEvery == 0) {
+                if (params.snapshotMode == "blocking") {
+                    saveSnapshotBlocking(day);
+                } else if (params.snapshotMode == "async") {
+                    submitSnapshotAsync(day, pendingSnapshots);
+                }
+            }
+
             updateLockdown(counts);
             if (counts.I == 0 && !params.fixedDays) {
                 cout << "No infected people remain. Simulation ended.\n";
@@ -451,8 +579,12 @@ public:
             }
         }
 
+        // All asynchronous writes must finish before the simulation exits.
+        finishPendingSnapshots(pendingSnapshots);
+
         csv.close();
-        cout << "\nSimulation completed.\nCSV saved to: " << params.outputFile << "\n";
+        cout << "\nSimulation completed.\nCSV saved to: "
+             << params.outputFile << "\n";
     }
 };
 
@@ -482,8 +614,10 @@ Options:
   --partition strips|blocks|interleaved
                             Work partition strategy (default: strips)
 
-  --snapshot-every VALUE    Snapshot interval setting (Part C; default: 0)
-  --snapshot-mode VALUE     none or blocking (Part C; default: none)
+  --snapshot-every VALUE    Save a PPM snapshot every K days (default: 0)
+  --snapshot-mode VALUE     none, blocking, or async (default: none)
+  --max-pending VALUE       Maximum pending async writes Q (default: 2)
+  --io-latency VALUE        Artificial write delay in milliseconds (default: 0)
   --output VALUE            CSV output filename (default: results.csv)
   --fixed-days              Run all requested days, even if I becomes zero
   --help                    Display this help
@@ -527,6 +661,8 @@ Parameters parseArguments(int argc, char* argv[]) {
         else if (option == "--partition") p.partition = value;
         else if (option == "--snapshot-every") ss >> p.snapshotEvery;
         else if (option == "--snapshot-mode") p.snapshotMode = value;
+        else if (option == "--max-pending") ss >> p.maxPending;
+        else if (option == "--io-latency") ss >> p.ioLatencyMs;
         else if (option == "--output") p.outputFile = value;
         else throw runtime_error("Unknown option: " + option);
 
@@ -538,7 +674,8 @@ Parameters parseArguments(int argc, char* argv[]) {
 
     if (p.N <= 0 || p.N > 46340 || p.days < 0 ||
         p.infectiousDays <= 0 || p.initiallyInfected < 0 ||
-        p.threads <= 0 || p.chunks <= 0 || p.snapshotEvery < 0) {
+        p.threads <= 0 || p.chunks <= 0 || p.snapshotEvery < 0 ||
+        p.maxPending <= 0 || p.ioLatencyMs < 0) {
         throw runtime_error("Integer parameters are outside valid ranges.");
     }
 
@@ -560,8 +697,12 @@ Parameters parseArguments(int argc, char* argv[]) {
         p.partition != "interleaved") {
         throw runtime_error("--partition must be strips, blocks, or interleaved.");
     }
-    if (p.snapshotMode != "none" && p.snapshotMode != "blocking") {
-        throw runtime_error("Snapshot mode must be none or blocking.");
+    if (p.snapshotMode != "none" && p.snapshotMode != "blocking" &&
+        p.snapshotMode != "async") {
+        throw runtime_error("Snapshot mode must be none, blocking, or async.");
+    }
+    if (p.snapshotMode != "none" && p.snapshotEvery == 0) {
+        throw runtime_error("Set --snapshot-every to a positive K when snapshots are enabled.");
     }
 
     return p;
