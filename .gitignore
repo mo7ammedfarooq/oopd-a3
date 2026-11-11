@@ -1,14 +1,28 @@
-# Compiled executable
-pandemic
+# Compiled executables
+/pandemic
+/pandemic_sequential
 
-# Generated CSV files
+# Generated experiment data
 *.csv
+*.ppm
+timing.txt
 
-# Build directories
-build/
+# Generated plots
+/plots/
 
-# macOS files
+# Build and temporary files
+/build/
+*.tmp
+*.log
+
+# Python environment and cache
+.venv/
+__pycache__/
+*.pyc
+
+# Documents excluded from GitHub
+*.pdf
+
+# macOS and IDE files
 .DS_Store
-
-# IDE files
 .vscode/
