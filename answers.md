@@ -120,6 +120,166 @@ _plots/d5_io.png_
 
 
 
+# Part D – Performance and Parallelisation Experiments
+
+## D1. Strong Scaling
+
+Strong scaling was tested using a fixed workload of N=4000 and 200 simulation days. The number of threads was varied from 1 to 16. Each configuration was executed three times, and the average execution time was calculated.
+
+| Threads | Mean execution time (s) | Speedup | Efficiency |
+|---:|---:|---:|---:|
+| 1 | 47.573 | 1.000 | 100% |
+| 2 | 27.957 | 1.702 | 85.1% |
+| 4 | 20.953 | 2.270 | 56.8% |
+| 8 | 18.287 | 2.602 | 32.5% |
+| 16 | 18.453 | 2.578 | 16.1% |
+
+The execution time decreased as the number of threads increased up to 8 threads. However, increasing the number of threads to 16 did not improve performance. In fact, the execution time increased slightly.
+
+The best measured speedup was approximately 2.60 using 8 threads. This is lower than the ideal linear speedup because some parts of the simulation cannot be parallelised. Memory access, cache contention and thread scheduling overhead also affect performance.
+
+The machine has 8 physical and 8 logical cores. Therefore, using more than 8 threads does not provide additional processing resources and can introduce further overhead.
+
+The Karp-Flatt metric also indicates increasing parallel overhead as the thread count increases. Overall, the experiment shows that parallelisation improves performance, but the improvement is limited by serial work and hardware resources.
+
+_plots/d1_speedup.png_
+
+_plots/d1_efficiency.png_
+
+## D2. Weak Scaling
+
+Weak scaling was tested by increasing the grid size along with the number of threads. The workload per thread was kept approximately constant. Each simulation ran for 200 days.
+
+| Threads | Grid size N | Execution time (s) | Weak scaling efficiency |
+|---:|---:|---:|---:|
+| 1 | 1000 | 3.02 | 100% |
+| 2 | 1414 | 3.80 | 79.47% |
+| 4 | 2000 | 5.07 | 59.57% |
+| 8 | 2828 | 8.63 | 35.00% |
+| 16 | 4000 | 16.47 | 18.34% |
+
+Ideally, execution time should remain approximately constant when the workload per thread is kept constant. However, the execution time increased as the number of threads and grid size increased.
+
+This indicates that the simulation does not achieve ideal weak scaling. The larger grids increase memory requirements and memory-access costs. Communication and scheduling overhead also become more significant as the number of threads increases.
+
+The results show that maintaining constant work per thread does not guarantee constant execution time, particularly for a memory-intensive simulation.
+
+_plots/d2_weak_scaling.png_
+
+## D3. Chunk Size, Partitioning and Parallelisation Overhead
+
+### D3.1 Chunk Size
+
+The chunk size was varied while keeping the grid size at N=4000 and the number of threads at 8.
+
+| Chunk size | Execution time (s) |
+|---:|---:|
+| 8 | 17.35 |
+| 16 | 17.22 |
+| 32 | 16.85 |
+| 64 | 16.96 |
+| 128 | 16.81 |
+| 256 | 16.82 |
+| 512 | 19.25 |
+
+The best measured result was obtained with a chunk size of 128. A chunk size of 256 gave almost the same performance. However, a chunk size of 512 increased execution time.
+
+Smaller chunks can increase scheduling overhead because more tasks need to be distributed. Larger chunks reduce scheduling overhead but may reduce load balancing. Therefore, an appropriate chunk size provides a balance between these two factors.
+
+_plots/d3_chunks.png_
+
+### D3.2 Partitioning Strategy
+
+Three partitioning strategies were compared using N=4000, 8 threads and chunk size 128.
+
+| Partitioning strategy | Execution time (s) |
+|---|---:|
+| Strips | 16.81 |
+| Blocks | 16.84 |
+| Interleaved | 16.99 |
+
+The three strategies produced very similar execution times. Strips performed slightly better, followed closely by blocks. Interleaved partitioning was marginally slower.
+
+The differences are small, so these results do not establish a significant performance advantage for one partitioning strategy. The measurements suggest that partitioning choice has a limited effect for this particular configuration.
+
+_plots/d3_partitions.png_
+
+### D3.3 Sequential, Thread-per-day and Thread Pool
+
+The sequential implementation, thread-per-day implementation and thread-pool implementation were compared for different grid sizes.
+
+| Grid size N | Sequential (s) | Thread-per-day, 8 threads (s) | Thread pool, 8 threads (s) |
+|---:|---:|---:|---:|
+| 50 | Below timer resolution | Not measured | 0.022 |
+| 100 | 0.020 | 0.200 | 0.030 |
+| 200 | 0.090 | 0.262 | 0.070 |
+| 500 | 0.616 | 0.388 | 0.268 |
+| 1000 | 2.358 | 1.140 | 0.996 |
+
+For smaller grid sizes, the sequential implementation performed better because parallelisation overhead was larger than the computational work.
+
+The thread-per-day implementation creates and joins threads repeatedly. This introduces considerable overhead, particularly for smaller simulations.
+
+The thread-pool implementation performed better than thread-per-day because it reuses worker threads rather than repeatedly creating new ones. For larger grids, parallel execution became beneficial.
+
+The results indicate that the thread pool is more efficient than creating threads for every simulation day. The crossover between sequential and parallel execution depends on the workload size.
+
+_plots/d3_sequential_pool.png_
+
+## D4. Parallel Independent Simulations
+
+This experiment compared different ways of distributing 32 independent simulation runs across 8 workers. Each configuration used the same total number of workers.
+
+| Configuration | Execution time (s) | Throughput (runs/s) |
+|---|---:|---:|
+| 1 × 8 | 76.13 | 0.420 |
+| 2 × 4 | 42.13 | 0.760 |
+| 4 × 2 | 26.98 | 1.186 |
+| 8 × 1 | 21.50 | 1.488 |
+
+The first number represents the number of simulations running concurrently, while the second represents the workers assigned to each simulation.
+
+The 8 × 1 configuration performed best, completing all 32 runs in 21.50 seconds with a throughput of approximately 1.488 runs per second.
+
+This suggests that distributing workers across independent simulations is more effective than assigning most workers to a single simulation for this workload. Running independent simulations concurrently also reduces the need for coordination within each individual simulation.
+
+All 32 runs completed successfully in every configuration.
+
+_plots/d4_throughput.png_
+
+## D5. Blocking vs Asynchronous Snapshot I/O
+
+This experiment investigated the effect of writing simulation snapshots synchronously and asynchronously. The simulation used N=1000, 200 days, 8 threads and a snapshot interval of K=10 for the baseline snapshot configurations.
+
+Artificial write latency was introduced to observe the effect of slow I/O.
+
+| Configuration | Execution time (s) |
+|---|---:|
+| No snapshots | 1.28 |
+| Blocking, K=10, 200 ms latency | 5.86 |
+| Async, K=10, Q=2, 200 ms latency | 2.51 |
+| Async, K=10, Q=1, 200 ms latency | 4.73 |
+| Async, K=10, Q=4, 200 ms latency | 1.46 |
+| Async, K=5, Q=4, 200 ms latency | 2.49 |
+| Async, K=20, Q=4, 200 ms latency | 1.65 |
+| Async, K=10, Q=4, zero latency | 1.16 |
+
+Here, K represents the number of days between snapshots, and Q represents the maximum number of pending asynchronous writes.
+
+Blocking snapshot writing was significantly slower because the simulation had to wait for each snapshot write to finish. Asynchronous writing allowed the simulation to continue while snapshot data was written in the background.
+
+With Q=2, asynchronous writing reduced execution time from 5.86 seconds to 2.51 seconds, a reduction of approximately 57.2%. The best result was obtained with Q=4, which completed in 1.46 seconds.
+
+With Q=1, the queue filled more easily, causing the simulation to wait for pending writes. Increasing the queue size allowed more I/O operations to overlap with simulation computation, although it also required more memory for copied grids.
+
+Increasing snapshot frequency to K=5 increased the amount of writing and execution time. Increasing the interval to K=20 reduced the number of snapshots and the associated overhead.
+
+The zero-latency asynchronous result was slightly faster than the no-snapshot result. This small difference is likely due to measurement variation rather than a real performance improvement.
+
+Overall, asynchronous snapshot writing improved performance when I/O latency was significant. However, if the writer cannot keep up with the simulation, the queue fills and the simulation must wait.
+
+_plots/d5_io.png_
+
 **Epidemiological Experiments:**
 
 Default Epidemic
