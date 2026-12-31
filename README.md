@@ -111,8 +111,8 @@ The second command plots the grid, interventions and well-mixed SIR comparison. 
 
 Originally developed for OOPD Assignment 3. Use `main` for the complete assignment. Each milestone branch follows the pattern `part-<letter>-<topic>` and preserves the original work for that stage.
 
-- [`part-a-sequential-simulation`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-a-sequential-simulation)
-- [`part-b-multithreading`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-b-multithreading)
-- [`part-c-asynchronous-programming`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-c-asynchronous-programming)
-- [`part-d-performance-analysis`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-d-performance-analysis)
-- [`part-e-epidemiology`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-e-epidemiology)
+- [`part-a-sequential-simulation`](https://github.com/mo7ammedfarooq/parallel-pandemic-simulation/tree/part-a-sequential-simulation)
+- [`part-b-multithreading`](https://github.com/mo7ammedfarooq/parallel-pandemic-simulation/tree/part-b-multithreading)
+- [`part-c-asynchronous-programming`](https://github.com/mo7ammedfarooq/parallel-pandemic-simulation/tree/part-c-asynchronous-programming)
+- [`part-d-performance-analysis`](https://github.com/mo7ammedfarooq/parallel-pandemic-simulation/tree/part-d-performance-analysis)
+- [`part-e-epidemiology`](https://github.com/mo7ammedfarooq/parallel-pandemic-simulation/tree/part-e-epidemiology)
