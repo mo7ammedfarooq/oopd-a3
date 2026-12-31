@@ -1,4 +1,6 @@
-# Pandemic simulation · OOPD Assignment 3
+# Parallel Pandemic Simulation
+
+OOPD Assignment 3
 
 A C++17 grid model with susceptible, infected, recovered, vaccinated and dead states. The sequential and parallel programs use the same seed and cell coordinates to generate random decisions. Every update reads the previous grid and writes to a separate grid, so task scheduling should leave the daily checksums unchanged.
 
