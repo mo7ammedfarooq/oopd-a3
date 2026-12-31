@@ -4,7 +4,13 @@ A C++17 grid model with susceptible, infected, recovered, vaccinated and dead st
 
 [Assignment report](answers.md) · [Performance tables](results/timings.md) · [Epidemic statistics](results/epidemics.md)
 
-Use `main` for the complete assignment. The branches `part-a`, `part-b`, `part-c`, `part-d` and `part-e` preserve the original development milestones.
+Use `main` for the complete assignment. Each milestone branch follows the pattern `part-<letter>-<topic>` and preserves the original work for that stage.
+
+- [`part-a-sequential-simulation`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-a-sequential-simulation)
+- [`part-b-multithreading`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-b-multithreading)
+- [`part-c-asynchronous-programming`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-c-asynchronous-programming)
+- [`part-d-performance-analysis`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-d-performance-analysis)
+- [`part-e-epidemiology`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-e-epidemiology)
 
 | Directory | Contents |
 | --- | --- |
