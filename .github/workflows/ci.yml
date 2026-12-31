@@ -14,4 +14,4 @@ jobs:
       - run: make -j2 test CXX=${{ matrix.compiler }}
       - run: |
           bash -n run_d1.sh
-          python3 -m py_compile plot_*.py sir.py
+          python3 -m py_compile *.py

@@ -32,6 +32,8 @@ class SimulationTests(unittest.TestCase):
         self.assertEqual(len(expected), 13)
         for row in expected:
             self.assertEqual(sum(int(row[k]) for k in "SIRVD"), 169)
+        self.simulate(*args, "--mode", "frontier")
+        self.assertEqual(self.rows(), expected)
         for mode, partition, chunks in itertools.product(
                 ["thread", "pool"], ["strips", "blocks", "interleaved"], ["6", "17"]):
             with self.subTest(mode=mode, partition=partition, chunks=chunks):
@@ -40,17 +42,59 @@ class SimulationTests(unittest.TestCase):
                               "--output", "parallel.csv")
                 self.assertEqual(self.rows("parallel.csv"), expected)
 
+    def test_required_matrix(self):
+        self.simulate(sequential=True)
+        expected = (self.folder / "results.csv").read_bytes()
+        for workers, partition, mode in itertools.product(
+                (1, 2, 3, 4, 7, 8, 16), ("strips", "blocks", "interleaved"),
+                ("thread", "pool")):
+            with self.subTest(workers=workers, partition=partition, mode=mode):
+                self.simulate("--mode", mode, "--threads", str(workers),
+                              "--chunks", str(workers), "--partition", partition,
+                              "--output", "parallel.csv")
+                self.assertEqual((self.folder / "parallel.csv").read_bytes(), expected)
+
+    def test_initial_conditions(self):
+        for sequential in (True, False):
+            self.simulate("--I0", "0", sequential=sequential)
+            self.assertEqual(len(self.rows()), 1)
+            self.simulate("--days", "1", sequential=sequential)
+            self.assertAlmostEqual(float(self.rows()[1]["beta_eff"]), 0.024)
+
+    def test_large_grid_against_frontier(self):
+        args = ["--N", "139", "--days", "45"]
+        self.simulate(*args, "--mode", "frontier")
+        expected = self.rows()
+        self.simulate(*args, sequential=True)
+        self.assertEqual(self.rows(), expected)
+        for part in ("strips", "blocks", "interleaved"):
+            self.simulate(*args, "--mode", "pool", "--threads", "3",
+                          "--chunks", "6", "--partition", part)
+            self.assertEqual(self.rows(), expected)
+
+    def test_benchmark(self):
+        for options in ([], ["--batch-workers", "2"]):
+            result = subprocess.check_output(
+                [ROOT / "pandemic", "--N", "12", "--days", "3",
+                 "--benchmark", "--fixed-days", *options],
+                cwd=self.folder, timeout=15)
+            self.assertGreater(float(result), 0)
+            self.assertFalse((self.folder / "results.csv").exists())
+
     def test_snapshots(self):
-        def frames(mode):
+        def frames(mode, sequential=False):
+            extra = [] if sequential else ["--max-pending", "1"]
             self.simulate("--snapshot-mode", mode, "--snapshot-every", "4",
-                          "--max-pending", "1", "--fixed-days")
+                          *extra, "--fixed-days", sequential=sequential)
             files = sorted(self.folder.glob("*.ppm"))
             self.assertEqual(len(files), 3)
             images = [p.read_bytes() for p in files]
             for path in files:
                 path.unlink()
             return images
-        self.assertEqual(frames("async"), frames("blocking"))
+        reference = frames("blocking", sequential=True)
+        self.assertEqual(frames("async"), reference)
+        self.assertEqual(frames("blocking"), reference)
 
     def test_sweep(self):
         def sweep(workers):

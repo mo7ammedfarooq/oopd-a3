@@ -22,6 +22,7 @@
 using namespace std;
 
 #include "Person.h"
+#include "Snapshot.h"
 
 struct Parameters {
     int N = 1000;
@@ -51,6 +52,8 @@ struct Parameters {
     int ioLatencyMs = 0;
 
     bool fixedDays = false;
+    bool benchmark = false;
+    int batchWorkers = 0;
     string outputFile = "results.csv";
 
     bool sweepMode = false;
@@ -155,52 +158,6 @@ public:
     ThreadPool& operator=(const ThreadPool&) = delete;
 };
 
-// -------------------- PPM SNAPSHOT WRITER --------------------
-
-// Each state has one fixed RGB colour.
-array<unsigned char, 3> stateColour(State state) {
-    switch (state) {
-        case State::Susceptible: return {220, 220, 220}; // light grey
-        case State::Infected:    return {230,  40,  40}; // red
-        case State::Recovered:   return { 40, 170,  70}; // green
-        case State::Vaccinated:  return { 40, 100, 220}; // blue
-        case State::Dead:        return { 20,  20,  20}; // black
-    }
-    return {0, 0, 0};
-}
-
-// Writes a binary PPM (P6) image. The grid passed here must not be
-// modified while this function is reading it.
-void writePPM(const vector<Person>& grid, int N,
-              const string& filename, int ioLatencyMs) {
-    if (ioLatencyMs > 0) {
-        this_thread::sleep_for(chrono::milliseconds(ioLatencyMs));
-    }
-
-    ofstream image(filename, ios::binary);
-    if (!image.is_open()) {
-        throw runtime_error("Could not open snapshot file: " + filename);
-    }
-
-    image << "P6\n" << N << " " << N << "\n255\n";
-
-    for (const Person& person : grid) {
-        auto rgb = stateColour(person.state);
-        image.write(reinterpret_cast<const char*>(rgb.data()), 3);
-    }
-
-    image.close();
-    if (!image.good()) {
-        throw runtime_error("Failed while writing snapshot file: " + filename);
-    }
-}
-
-string snapshotFilename(int day) {
-    ostringstream name;
-    name << "snapshot_day_" << setw(4) << setfill('0') << day << ".ppm";
-    return name.str();
-}
-
 // -------------------- C2 PARAMETER SWEEP SUMMARY --------------------
 
 struct RunSummary {
@@ -226,17 +183,24 @@ private:
     vector<Person> next;
     bool lockdownActive = false;
 
+    int snapshotFailures = 0;
     using PendingSnapshot = pair<string, future<void>>;
 
     void reportSnapshotResult(PendingSnapshot& pending) {
-        pending.second.get();
-        cout << "Snapshot saved: " << pending.first << "\n";
+        try {
+            pending.second.get();
+        } catch (const exception& error) {
+            ++snapshotFailures;
+            cerr << pending.first << ": " << error.what() << "\n";
+            return;
+        }
+        if (!params.benchmark) cout << "Snapshot saved: " << pending.first << "\n";
     }
 
     void saveSnapshotBlocking(int day) {
         string filename = snapshotFilename(day);
         writePPM(current, N, filename, params.ioLatencyMs);
-        cout << "Snapshot saved: " << filename << "\n";
+        if (!params.benchmark) cout << "Snapshot saved: " << filename << "\n";
     }
 
     void submitSnapshotAsync(int day, deque<PendingSnapshot>& pending) {
@@ -261,7 +225,7 @@ private:
         );
 
         pending.emplace_back(filename, move(result));
-        cout << "Snapshot queued: " << filename
+        if (!params.benchmark) cout << "Snapshot queued: " << filename
              << " (pending: " << pending.size() << ")\n";
     }
 
@@ -278,6 +242,18 @@ private:
     }
 
     int countInfectedNeighbours(int row, int col) const {
+        // Interior cells have eight valid neighbours. Keep bounds checks at edges.
+        if (row > 0 && col > 0 && row < N-1 && col < N-1) {
+            const Person* cell = &current[index(row, col)];
+            return (cell[-N-1].state == State::Infected)
+                 + (cell[-N].state == State::Infected)
+                 + (cell[-N+1].state == State::Infected)
+                 + (cell[-1].state == State::Infected)
+                 + (cell[1].state == State::Infected)
+                 + (cell[N-1].state == State::Infected)
+                 + (cell[N].state == State::Infected)
+                 + (cell[N+1].state == State::Infected);
+        }
         int count = 0;
         for (int dr = -1; dr <= 1; ++dr) {
             for (int dc = -1; dc <= 1; ++dc) {
@@ -343,15 +319,60 @@ private:
         return counts;
     }
 
+    uint64_t cellHash(size_t id, const Person& person) const {
+        auto value = static_cast<uint64_t>(person.state) ^
+                     (static_cast<uint64_t>(person.daysInfected) << 8);
+        return hashValue(hashValue(value) ^ id);
+    }
+
     uint64_t calculateChecksum() const {
         uint64_t checksum = 0;
-        for (size_t id = 0; id < current.size(); ++id) {
-            uint64_t value = static_cast<uint64_t>(current[id].state);
-            value = hashValue(value ^
-                (static_cast<uint64_t>(current[id].daysInfected) << 8));
-            checksum ^= hashValue(value ^ static_cast<uint64_t>(id));
-        }
+        for (size_t id = 0; id < current.size(); ++id)
+            checksum ^= cellHash(id, current[id]);
         return checksum;
+    }
+
+    // Optional serial traversal for long epidemiology runs. Only infectious
+    // cells and susceptible neighbours can change on the next day.
+    vector<size_t> infected;
+    vector<unsigned char> listed;
+    uint64_t sparseChecksum = 0;
+
+    void initializeFrontier() {
+        listed.resize(totalCells);
+        for (size_t id = 0; id < totalCells; ++id)
+            if (current[id].state == State::Infected) infected.push_back(id);
+        sparseChecksum = calculateChecksum();
+    }
+
+    Counts advanceFrontier(int day, double beta, Counts counts) {
+        vector<size_t> work = infected;
+        for (size_t id : infected) {
+            int row = id / N, col = id % N;
+            for (int r = max(0, row-1); r <= min(N-1, row+1); ++r) {
+                for (int c = max(0, col-1); c <= min(N-1, col+1); ++c) {
+                    size_t j = index(r, c);
+                    if (!listed[j] && current[j].state == State::Susceptible) {
+                        work.push_back(j);
+                        listed[j] = 1;
+                    }
+                }
+            }
+        }
+        infected.clear();
+        for (size_t id : work) {
+            listed[id] = 0;
+            int r = id / N, c = id % N;
+            if (current[id].state == State::Infected) --counts.I;
+            else --counts.S;
+            counts += updateRegion(r, r+1, c, c+1, day, beta);
+            if (next[id].state == State::Infected) infected.push_back(id);
+            sparseChecksum ^= cellHash(id, current[id]) ^ cellHash(id, next[id]);
+        }
+        current.swap(next);
+        // Restore equality for cells omitted from tomorrow's work list.
+        for (size_t id : work) next[id] = current[id];
+        return counts;
     }
 
     void updateLockdown(const Counts& counts) {
@@ -373,11 +394,17 @@ private:
         for (int row = rowBegin; row < rowEnd; ++row) {
             for (int col = colBegin; col < colEnd; ++col) {
                 size_t id = index(row, col);
+                if (row > 0 && row + 1 < N && col > 0 && col + 64 < N &&
+                    col + 64 <= colEnd && col % 64 == 1 && susceptibleStrip(&current[id], N)) {
+                    localCounts.S += 64;
+                    col += 63;
+                    continue;
+                }
                 const Person& person = current[id];
 
                 if (person.state == State::Susceptible) {
                     int k = countInfectedNeighbours(row, col);
-                    double probability = infectionProbability(k, betaEff);
+                    double probability = k ? infectionProbability(k, betaEff) : 0.0;
                     double value = random01(params.seed, day, id, 0);
 
                     next[id] = (value < probability)
@@ -530,8 +557,9 @@ public:
         summary.peakDay = 0;
         summary.totalInfected = counts.I;
         summary.totalDeaths = counts.D;
+        updateLockdown(counts);
 
-        for (int day = 1; day <= params.days; ++day) {
+        for (int day = 1; day <= params.days && (counts.I || params.fixedDays); ++day) {
             double betaEff = params.beta * params.maskFactor;
             if (lockdownActive) betaEff *= params.lockdownFactor;
 
@@ -558,37 +586,49 @@ public:
         return summary;
     }
 
+    void runFixedDays(ThreadPool& pool) {
+        updateLockdown(countPopulation(current));
+        for (int day = 1; day <= params.days; ++day) {
+            double beta = params.beta * params.maskFactor;
+            if (lockdownActive) beta *= params.lockdownFactor;
+            updateLockdown(simulateDayThreadPool(day, beta, pool));
+        }
+    }
+
     void run() {
-        ofstream csv(params.outputFile);
-        if (!csv.is_open()) {
+        ofstream csv;
+        if (!params.benchmark) csv.open(params.outputFile);
+        if (!params.benchmark && !csv.is_open()) {
             throw runtime_error("Could not open CSV output file.");
         }
 
-        csv << "day,S,I,R,V,D,beta_eff,checksum\n";
+        if (!params.benchmark) csv << "day,S,I,R,V,D,beta_eff,checksum\n";
 
         Counts counts = countPopulation(current);
         double betaEff = params.beta * params.maskFactor;
 
-        csv << "0," << counts.S << "," << counts.I << ","
-            << counts.R << "," << counts.V << "," << counts.D << ","
-            << fixed << setprecision(8) << betaEff << ","
-            << calculateChecksum() << "\n";
+        if (!params.benchmark) {
+            csv << "0," << counts.S << "," << counts.I << ","
+                << counts.R << "," << counts.V << "," << counts.D << ","
+                << fixed << setprecision(8) << betaEff << ","
+                << calculateChecksum() << "\n";
 
-        cout << "Starting "
-             << (params.mode == "pool" ? "thread-pool" : "thread-per-day")
-             << " simulation...\n";
-        cout << "Grid size: " << N << " x " << N << "\n";
-        cout << "Partition: " << params.partition
-             << " | Chunks: " << params.chunks
-             << " | Threads: " << (params.mode == "pool" ? params.threads : params.chunks)
-             << "\n";
+            cout << "Starting "
+                 << (params.mode)
+                 << " simulation...\n";
+            cout << "Grid size: " << N << " x " << N << "\n";
+            cout << "Partition: " << params.partition
+                 << " | Chunks: " << params.chunks
+                 << " | Threads: " << (params.mode == "pool" ? params.threads : (params.mode == "frontier" ? 1 : params.chunks))
+                 << "\n";
 
-        if (params.snapshotMode != "none") {
-            cout << "Snapshot mode: " << params.snapshotMode
-                 << " | Every: " << params.snapshotEvery << " days\n";
-            if (params.snapshotMode == "async") {
-                cout << "Maximum pending writes: " << params.maxPending
-                     << " | I/O latency: " << params.ioLatencyMs << " ms\n";
+            if (params.snapshotMode != "none") {
+                cout << "Snapshot mode: " << params.snapshotMode
+                     << " | Every: " << params.snapshotEvery << " days\n";
+                if (params.snapshotMode == "async") {
+                    cout << "Maximum pending writes: " << params.maxPending
+                         << " | I/O latency: " << params.ioLatencyMs << " ms\n";
+                }
             }
         }
 
@@ -597,26 +637,33 @@ public:
             pool = make_unique<ThreadPool>(params.threads);
         }
 
+        if (params.mode == "frontier") initializeFrontier();
         deque<PendingSnapshot> pendingSnapshots;
 
-        for (int day = 1; day <= params.days; ++day) {
+        updateLockdown(counts);
+        const auto start = chrono::steady_clock::now();
+        for (int day = 1; day <= params.days && (counts.I || params.fixedDays); ++day) {
             betaEff = params.beta * params.maskFactor;
             if (lockdownActive) betaEff *= params.lockdownFactor;
 
-            if (params.mode == "pool") {
+            if (params.mode == "frontier") {
+                counts = advanceFrontier(day, betaEff, counts);
+            } else if (params.mode == "pool") {
                 counts = simulateDayThreadPool(day, betaEff, *pool);
             } else {
                 counts = simulateDayThreadPerDay(day, betaEff);
             }
 
-            csv << day << "," << counts.S << "," << counts.I << ","
-                << counts.R << "," << counts.V << "," << counts.D << ","
-                << fixed << setprecision(8) << betaEff << ","
-                << calculateChecksum() << "\n";
+            if (!params.benchmark) {
+                csv << day << "," << counts.S << "," << counts.I << ","
+                    << counts.R << "," << counts.V << "," << counts.D << ","
+                    << fixed << setprecision(8) << betaEff << ","
+                    << (params.mode == "frontier" ? sparseChecksum : calculateChecksum()) << "\n";
 
-            cout << "Day " << day << " | S: " << counts.S
-                 << " I: " << counts.I << " R: " << counts.R
-                 << " V: " << counts.V << " D: " << counts.D << "\n";
+                cout << "Day " << day << " | S: " << counts.S
+                     << " I: " << counts.I << " R: " << counts.R
+                     << " V: " << counts.V << " D: " << counts.D << "\n";
+            }
 
             // Save snapshots after the day's grid update and before the next day.
             if (params.snapshotEvery > 0 &&
@@ -630,14 +677,20 @@ public:
 
             updateLockdown(counts);
             if (counts.I == 0 && !params.fixedDays) {
-                cout << "No infected people remain. Simulation ended.\n";
+                if (!params.benchmark) cout << "No infected people remain. Simulation ended.\n";
                 break;
             }
         }
 
         // All asynchronous writes must finish before the simulation exits.
         finishPendingSnapshots(pendingSnapshots);
+        if (snapshotFailures) throw runtime_error("Snapshot writes failed.");
 
+        if (params.benchmark) {
+            chrono::duration<double> elapsed = chrono::steady_clock::now() - start;
+            cout << setprecision(12) << elapsed.count() << "\n";
+            return;
+        }
         csv.close();
         if (!csv) throw runtime_error("Failed to write simulation CSV.");
         cout << "\nSimulation completed.\nCSV saved to: "
@@ -894,7 +947,7 @@ Options:
   --theta-on VALUE          Lockdown activation threshold (default: 0.02)
   --theta-off VALUE         Lockdown removal threshold (default: 0.005)
 
-  --mode thread|pool        Execution mode (default: thread)
+  --mode thread|pool|frontier  Execution mode (default: thread)
   --threads VALUE           Thread-pool worker count T (default: 1)
   --chunks VALUE            Number of tasks/partitions C (default: 1)
   --partition strips|blocks|interleaved
@@ -905,6 +958,8 @@ Options:
   --max-pending VALUE       Maximum pending async writes Q (default: 2)
   --io-latency VALUE        Artificial write delay in milliseconds (default: 0)
   --output VALUE            CSV output filename (default: results.csv)
+  --batch-workers R         D4 timing for 32 runs across R pools
+  --benchmark               Print loop seconds and suppress daily output
   --fixed-days              Run all requested days, even if I becomes zero
 
   --sweep                   Run the asynchronous C2 parameter sweep
@@ -927,6 +982,10 @@ Parameters parseArguments(int argc, char* argv[]) {
         if (option == "--help") {
             printHelp();
             exit(0);
+        }
+        if (option == "--benchmark") {
+            p.benchmark = true;
+            continue;
         }
         if (option == "--fixed-days") {
             p.fixedDays = true;
@@ -953,6 +1012,7 @@ Parameters parseArguments(int argc, char* argv[]) {
         else if (option == "--lambda") ss >> p.lockdownFactor;
         else if (option == "--theta-on") ss >> p.thetaOn;
         else if (option == "--theta-off") ss >> p.thetaOff;
+        else if (option == "--batch-workers") ss >> p.batchWorkers;
         else if (option == "--threads") ss >> p.threads;
         else if (option == "--chunks") ss >> p.chunks;
         else if (option == "--mode") p.mode = value;
@@ -979,7 +1039,7 @@ Parameters parseArguments(int argc, char* argv[]) {
         }
     }
 
-    if (p.N <= 0 || p.N > 46340 || p.days < 0 ||
+    if (p.batchWorkers < 0 || p.batchWorkers > 32 || p.N <= 0 || p.N > 46340 || p.days < 0 ||
         p.infectiousDays <= 0 || p.initiallyInfected < 0 ||
         p.threads <= 0 || p.chunks <= 0 || p.snapshotEvery < 0 ||
         p.maxPending <= 0 || p.ioLatencyMs < 0 ||
@@ -998,8 +1058,8 @@ Parameters parseArguments(int argc, char* argv[]) {
         throw runtime_error("One or more probability parameters are invalid.");
     }
 
-    if (p.mode != "thread" && p.mode != "pool") {
-        throw runtime_error("--mode must be thread or pool.");
+    if (p.mode != "thread" && p.mode != "pool" && p.mode != "frontier") {
+        throw runtime_error("--mode must be thread, pool or frontier.");
     }
     if (p.partition != "strips" && p.partition != "blocks" &&
         p.partition != "interleaved") {
@@ -1024,10 +1084,37 @@ Parameters parseArguments(int argc, char* argv[]) {
 
 // -------------------- MAIN --------------------
 
+// Prepare all grids and pools before timing. Each lane owns its pool and
+// a disjoint set of seeds, so there is no shared progress counter.
+void timeBatch(Parameters p) {
+    vector<unique_ptr<Simulation>> runs;
+    vector<unique_ptr<ThreadPool>> pools;
+    for (int i = 0; i < 32; ++i) {
+        p.seed = i + 1;
+        runs.push_back(make_unique<Simulation>(p));
+    }
+    for (int lane = 0; lane < p.batchWorkers; ++lane)
+        pools.push_back(make_unique<ThreadPool>(p.threads));
+
+    vector<future<void>> jobs;
+    const auto start = chrono::steady_clock::now();
+    for (int lane = 0; lane < p.batchWorkers; ++lane) {
+        jobs.push_back(async(launch::async, [&, lane] {
+            for (int i = lane; i < 32; i += p.batchWorkers)
+                runs[i]->runFixedDays(*pools[lane]);
+        }));
+    }
+    for (auto& job : jobs) job.get();
+    chrono::duration<double> elapsed = chrono::steady_clock::now() - start;
+    cout << setprecision(12) << elapsed.count() << "\n";
+}
+
 int main(int argc, char* argv[]) {
     try {
         Parameters params = parseArguments(argc, argv);
-        if (params.sweepMode) {
+        if (params.batchWorkers) {
+            timeBatch(params);
+        } else if (params.sweepMode) {
             runParameterSweep(params);
         } else {
             Simulation simulation(params);

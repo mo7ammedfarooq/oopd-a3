@@ -6,7 +6,7 @@ SOURCE = main.cpp
 
 all: $(TARGET) pandemic_sequential
 
-$(TARGET): $(SOURCE) Person.h
+$(TARGET): $(SOURCE) Person.h Snapshot.h
 	$(CXX) $(CXXFLAGS) $(SOURCE) -o $(TARGET)
 
 run: $(TARGET)
@@ -17,7 +17,7 @@ clean:
 
 .PHONY: all run clean test
 
-pandemic_sequential: main_part_a.cpp Person.h
+pandemic_sequential: main_part_a.cpp Person.h Snapshot.h
 	$(CXX) $(CXXFLAGS) main_part_a.cpp -o $@
 
 test: all

@@ -1,3 +1,4 @@
+#include <chrono>
 
 #include <iostream>
 #include <vector>
@@ -14,6 +15,7 @@
 using namespace std;
 
 #include "Person.h"
+#include "Snapshot.h"
 
 struct Parameters {
     int N = 1000;
@@ -36,9 +38,11 @@ struct Parameters {
     int chunks = 1;
 
     int snapshotEvery = 0;
+    int ioLatencyMs = 0;
     string snapshotMode = "none";
 
     bool fixedDays = false;
+    bool benchmark = false;
     string outputFile = "results.csv";
 };
 
@@ -94,6 +98,18 @@ private:
     }
 
     int countInfectedNeighbours(int row, int col) const {
+        // Interior cells have eight valid neighbours. Keep bounds checks at edges.
+        if (row > 0 && col > 0 && row < N-1 && col < N-1) {
+            const Person* cell = &current[index(row, col)];
+            return (cell[-N-1].state == State::Infected)
+                 + (cell[-N].state == State::Infected)
+                 + (cell[-N+1].state == State::Infected)
+                 + (cell[-1].state == State::Infected)
+                 + (cell[1].state == State::Infected)
+                 + (cell[N-1].state == State::Infected)
+                 + (cell[N].state == State::Infected)
+                 + (cell[N+1].state == State::Infected);
+        }
         int count = 0;
 
         for (int dr = -1; dr <= 1; dr++) {
@@ -241,14 +257,18 @@ public:
             for (int col = 0; col < N; col++) {
                 int id = index(row, col);
 
+                if (row > 0 && row + 1 < N && col > 0 && col + 64 < N &&
+                    col + 64 <= N && col % 64 == 1 && susceptibleStrip(&current[id], N)) {
+                    col += 63;
+                    continue;
+                }
                 const Person& person = current[id];
 
                 // Susceptible person
                 if (person.state == State::Susceptible) {
                     int k = countInfectedNeighbours(row, col);
 
-                    double probability =
-                        infectionProbability(k, betaEff);
+                    double probability = k ? infectionProbability(k, betaEff) : 0.0;
 
                     double randomValue =
                         random01(params.seed, day, id, 0);
@@ -299,31 +319,36 @@ public:
     }
 
     void run() {
-        ofstream csv(params.outputFile);
+        ofstream csv;
+        if (!params.benchmark) csv.open(params.outputFile);
 
-        if (!csv.is_open()) {
+        if (!params.benchmark && !csv.is_open()) {
             throw runtime_error("Could not open CSV output file.");
         }
 
-        csv << "day,S,I,R,V,D,beta_eff,checksum\n";
+        if (!params.benchmark) csv << "day,S,I,R,V,D,beta_eff,checksum\n";
 
         Counts counts = countPopulation(current);
 
         double betaEff = params.beta * params.maskFactor;
 
-        csv << "0,"
-            << counts.S << ","
-            << counts.I << ","
-            << counts.R << ","
-            << counts.V << ","
-            << counts.D << ","
-            << fixed << setprecision(8) << betaEff << ","
-            << calculateChecksum() << "\n";
+        if (!params.benchmark) {
+            csv << "0,"
+                << counts.S << ","
+                << counts.I << ","
+                << counts.R << ","
+                << counts.V << ","
+                << counts.D << ","
+                << fixed << setprecision(8) << betaEff << ","
+                << calculateChecksum() << "\n";
 
-        cout << "Starting sequential simulation...\n";
-        cout << "Grid size: " << N << " x " << N << "\n";
+            cout << "Starting sequential simulation...\n";
+            cout << "Grid size: " << N << " x " << N << "\n";
+        }
 
-        for (int day = 1; day <= params.days; day++) {
+        updateLockdown(counts);
+        const auto start = chrono::steady_clock::now();
+        for (int day = 1; day <= params.days && (counts.I || params.fixedDays); day++) {
 
             // Apply the lockdown decision made from the previous day's totals.
             betaEff = params.beta * params.maskFactor;
@@ -334,31 +359,41 @@ public:
 
             counts = simulateDay(day, betaEff);
 
-            csv << day << ","
-                << counts.S << ","
-                << counts.I << ","
-                << counts.R << ","
-                << counts.V << ","
-                << counts.D << ","
-                << fixed << setprecision(8) << betaEff << ","
-                << calculateChecksum() << "\n";
+            if (!params.benchmark) {
+                csv << day << ","
+                    << counts.S << ","
+                    << counts.I << ","
+                    << counts.R << ","
+                    << counts.V << ","
+                    << counts.D << ","
+                    << fixed << setprecision(8) << betaEff << ","
+                    << calculateChecksum() << "\n";
 
-            cout << "Day " << day
-                 << " | S: " << counts.S
-                 << " I: " << counts.I
-                 << " R: " << counts.R
-                 << " V: " << counts.V
-                 << " D: " << counts.D << "\n";
+                cout << "Day " << day
+                     << " | S: " << counts.S
+                     << " I: " << counts.I
+                     << " R: " << counts.R
+                     << " V: " << counts.V
+                     << " D: " << counts.D << "\n";
+            }
+
+            if (params.snapshotMode == "blocking" && day % params.snapshotEvery == 0)
+                writePPM(current, N, snapshotFilename(day), params.ioLatencyMs);
 
             // Today's totals determine tomorrow's lockdown status.
             updateLockdown(counts);
 
             if (counts.I == 0 && !params.fixedDays) {
-                cout << "No infected people remain. Simulation ended.\n";
+                if (!params.benchmark) cout << "No infected people remain. Simulation ended.\n";
                 break;
             }
         }
 
+        if (params.benchmark) {
+            chrono::duration<double> elapsed = chrono::steady_clock::now() - start;
+            cout << setprecision(12) << elapsed.count() << "\n";
+            return;
+        }
         csv.close();
         if (!csv) throw runtime_error("Failed to write simulation CSV.");
 
@@ -392,10 +427,12 @@ Options:
   --threads VALUE          Thread count setting (Part B; default: 1)
   --chunks VALUE           Chunk count setting (Part B; default: 1)
 
+  --io-latency VALUE       Artificial delay per snapshot in milliseconds
   --snapshot-every VALUE   Snapshot interval setting (Part C; default: 0)
   --snapshot-mode VALUE    none or blocking (Part C; default: none)
 
   --output VALUE           CSV output filename (default: results.csv)
+  --benchmark               Print loop seconds and suppress daily output
   --fixed-days             Run all requested days, even if I becomes zero
   --help                   Display this help
 )";
@@ -412,6 +449,10 @@ Parameters parseArguments(int argc, char* argv[]) {
             exit(0);
         }
 
+        if (option == "--benchmark") {
+            p.benchmark = true;
+            continue;
+        }
         if (option == "--fixed-days") {
             p.fixedDays = true;
             continue;
@@ -442,6 +483,7 @@ Parameters parseArguments(int argc, char* argv[]) {
         else if (option == "--threads") ss >> p.threads;
         else if (option == "--chunks") ss >> p.chunks;
 
+        else if (option == "--io-latency") ss >> p.ioLatencyMs;
         else if (option == "--snapshot-every") ss >> p.snapshotEvery;
         else if (option == "--snapshot-mode") p.snapshotMode = value;
 
@@ -475,6 +517,8 @@ Parameters parseArguments(int argc, char* argv[]) {
         throw runtime_error("One or more probability parameters are invalid.");
     }
 
+    if (p.ioLatencyMs < 0 || (p.snapshotMode == "blocking" && p.snapshotEvery == 0))
+        throw runtime_error("Snapshot interval must be positive and latency nonnegative.");
     if (p.snapshotMode != "none" && p.snapshotMode != "blocking") {
         throw runtime_error("Snapshot mode must be none or blocking.");
     }
