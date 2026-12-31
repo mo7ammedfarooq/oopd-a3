@@ -1,3 +1,6 @@
+import { AsyncLab, Sweep } from "./Experiments";
+import { Scaling, Sir } from "./Studies";
+import { Timer, FlaskConical, ChartLine } from "lucide-react";
 import { Lab, Architecture } from "./Lab";
 import { Cpu, Workflow } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -221,6 +224,9 @@ function App() {
     "Parallel Lab",
     "Benchmarks",
     "Architecture",
+    "Async Lab",
+    "Experiments",
+    "SIR",
   ];
   return (
     <>
@@ -231,21 +237,28 @@ function App() {
             Epidemic<span>Lab</span>
           </strong>
           <nav>
-            {[Grid2X2, Columns2, Cpu, ChartNoAxesColumn, Workflow].map(
-              (Icon, i) => (
-                <button
-                  key={i}
-                  className={i === tab ? "active" : ""}
-                  onClick={() => {
-                    page(i);
-                    play(false);
-                  }}
-                >
-                  <Icon />
-                  {titles[i]}
-                </button>
-              ),
-            )}
+            {[
+              Grid2X2,
+              Columns2,
+              Cpu,
+              ChartNoAxesColumn,
+              Workflow,
+              Timer,
+              FlaskConical,
+              ChartLine,
+            ].map((Icon, i) => (
+              <button
+                key={i}
+                className={i === tab ? "active" : ""}
+                onClick={() => {
+                  page(i);
+                  play(false);
+                }}
+              >
+                <Icon />
+                {titles[i]}
+              </button>
+            ))}
           </nav>
           <a href={repo}>
             GitHub <ExternalLink />
@@ -263,6 +276,9 @@ function App() {
                   "Parallel Lab",
                   "Engine benchmarks",
                   "Architecture",
+                  "Async Lab",
+                  "Experiment Lab",
+                  "SIR comparison",
                 ][tab]
               }
             </h1>
@@ -274,6 +290,9 @@ function App() {
                   "Divide the grid, run real Web Workers and verify each day against sequential execution.",
                   "Native C++17 results · Median of five runs on a two-CPU quota.",
                   "From a seeded population to a verified parallel result.",
+                  "Measure the cost of saving snapshots during a simulation.",
+                  "Explore transmission and vaccination across multiple seeds.",
+                  "Compare local spread with a well-mixed population.",
                 ][tab]
               }
             </p>
@@ -285,7 +304,13 @@ function App() {
             </button>
           )}
         </div>
-        {tab === 2 ? (
+        {tab === 5 ? (
+          <AsyncLab module={model} />
+        ) : tab === 6 ? (
+          <Sweep module={model} />
+        ) : tab === 7 ? (
+          <Comparison config={c} />
+        ) : tab === 2 ? (
           <Lab module={model} config={c} />
         ) : tab === 4 ? (
           <Architecture />
@@ -446,9 +471,20 @@ function App() {
     </>
   );
 }
+function Comparison({ config }: { config: Config }) {
+  const [trajectory] = useState(() => new Run(config, 180).history);
+  return (
+    <Sir
+      history={trajectory}
+      beta={(config.beta / 100) * (1 - config.mask / 100)}
+      lock={config.lock}
+    />
+  );
+}
 function Bench() {
   return (
     <section>
+      <Scaling />
       <h2>Strong scaling · 16 million cells × 200 days</h2>
       <p>Pool workers · Loop time · Speedup over one worker</p>
       {[11.235, 8.543, 9.554, 9.881].map((v, i) => (

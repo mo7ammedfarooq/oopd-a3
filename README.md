@@ -14,6 +14,16 @@ Run `npm ci && npm run dev` with Node 24. The React and TypeScript dashboard ope
 
 Open **Parallel Lab** to compare sequential WebAssembly, one new Web Worker per chunk each day and a persistent worker pool. Choose strips, blocks or interleaved rows. Colors show actual worker assignments for the selected mode. All modes run on the same seeded grid and are checked cell by cell after every day. The lab reports single-run times including dispatch and worker startup. Compare multiple runs before drawing conclusions. Shared buffers are used when cross-origin isolation is available, with message passing elsewhere.
 
+### Explore the labs
+
+| View | What to try |
+| --- | --- |
+| Async Lab | Vary latency, interval and queue capacity. Compare 60 days with no output, blocking writes and bounded asynchronous writes to IndexedDB. Download the final PPM snapshot. |
+| Experiments | Run 18 combinations across three transmission rates, two vaccination levels and three seeds. Cancel pending work or set a time limit. Export results in completion order. Active infections at day 180 indicate a capped run. |
+| Benchmarks | Inspect measured strong and weak scaling from the native CSVs. Adjust the assumed serial fraction to explore Amdahl and Gustafson predictions and compare Karp–Flatt estimates. |
+| SIR | Compare the grid with a well-mixed model starting from the same initial counts. Change parameters on Simulation and return to SIR to recompute. |
+| Architecture | Pause the illustrative worker timeline to see how two buffers exchange roles after synchronization. |
+
 The Simulation and Compare tabs use single-threaded WebAssembly. It shares the native random-number functions and uses no backend. Run `make pandemic && node tests/web.mjs` to check daily population counts against the native simulator. The checked-in `public/model.wasm` can be rebuilt with `make wasm` using Zig 0.13.0. Rebuild it after editing the browser model or shared random functions.
 
 To deploy on Vercel, import this repository at its root with the Vite preset. The build command is `npm run build` and the output directory is `dist`. No environment variables are needed.

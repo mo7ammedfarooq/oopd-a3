@@ -537,3 +537,133 @@ footer a {
     display: none;
   }
 }
+header .wrap {
+  flex-wrap: wrap;
+  padding-top: 14px;
+}
+nav {
+  order: 3;
+  width: 100%;
+  justify-content: space-between;
+  gap: 3px;
+}
+nav button {
+  height: 52px;
+  padding: 7px 8px;
+}
+.plots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin: 22px 0;
+}
+.plot {
+  padding: 16px;
+  border-radius: 14px;
+  background: #f6f9fc;
+  min-width: 0;
+}
+.plot text {
+  fill: #52657c;
+  font-size: 13px;
+}
+.plot .legend {
+  margin-bottom: 0;
+}
+.flow,
+.slots {
+  display: flex;
+  gap: 12px;
+  margin: 22px 0;
+}
+.flow > div {
+  flex: 1;
+  text-align: center;
+  color: white;
+  background: #14263c;
+  padding: 14px;
+  border-radius: 14px;
+}
+.flow > div > div {
+  transition: background 0.4s;
+  margin-top: 9px;
+  padding: 12px;
+  border-radius: 5px;
+}
+.slots i {
+  flex: 1;
+  height: 42px;
+  border-radius: 6px;
+}
+.experiments .primary,
+.experiments progress {
+  width: 100%;
+}
+.experiments progress {
+  margin-top: 20px;
+}
+.scroll {
+  overflow: auto;
+  margin-top: 18px;
+}
+.scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  text-align: right;
+}
+.scroll th,
+.scroll td {
+  padding: 10px 7px;
+  border-bottom: 1px solid #dfe6ee;
+  white-space: nowrap;
+}
+.scroll th {
+  background: #ecf4f6;
+  color: #385068;
+}
+.scroll tr:hover {
+  background: #ecfaf6;
+}
+@media (max-width: 1000px) {
+  nav button {
+    font-size: 12px;
+    padding: 4px;
+  }
+  nav svg.lucide {
+    display: none;
+  }
+}
+@media (max-width: 850px) {
+  .plots {
+    grid-template-columns: 1fr;
+  }
+  .experiments section {
+    order: 1;
+  }
+  nav {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+  nav button {
+    height: 36px;
+    font-size: 11px;
+    padding: 0;
+  }
+  .flow > div {
+    padding: 7px;
+    font-size: 12px;
+  }
+  .flow {
+    gap: 5px;
+  }
+  .flow > div > div {
+    padding: 8px 1px;
+  }
+  .plot {
+    padding: 9px;
+  }
+  .plot svg {
+    height: auto;
+  }
+}

@@ -1,3 +1,4 @@
+import { Flow } from "./Studies";
 import { useEffect, useRef, useState } from "react";
 import { Cpu, Play } from "lucide-react";
 type Config = {
@@ -363,6 +364,7 @@ export function Lab({
 export function Architecture() {
   return (
     <section>
+      <Flow />
       {[
         [
           "01 · Initialize",
