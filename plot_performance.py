@@ -4,13 +4,20 @@ import csv, statistics, glob, os
 os.makedirs("plots", exist_ok=True)
 
 # D1: Strong scaling, average of 3 repetitions
-d1 = {}
-with open("d1_results.csv") as f:
-    for r in csv.DictReader(f):
-        d1.setdefault(int(r["threads"]), []).append(float(r["seconds"]))
-
-threads = sorted(d1)
-times = [statistics.mean(d1[t]) for t in threads]
+# Use the original report's means when raw repetitions are unavailable.
+if os.path.exists("d1_results.csv"):
+    d1 = {}
+    with open("d1_results.csv") as f:
+        for r in csv.DictReader(f):
+            d1.setdefault(int(r["threads"]), []).append(float(r["seconds"]))
+    if 1 not in d1:
+        raise SystemExit("D1 requires a one-thread baseline")
+    threads = sorted(d1)
+    times = [statistics.mean(d1[t]) for t in threads]
+else:
+    print("D1 uses historical mean runtimes from answers.md")
+    threads = [1, 2, 4, 8, 16]
+    times = [47.573, 27.957, 20.953, 18.287, 18.453]
 speedup = [times[0] / x for x in times]
 efficiency = [s / t * 100 for s, t in zip(speedup, threads)]
 
@@ -106,7 +113,7 @@ plt.savefig("plots/d5_io.png", dpi=180)
 plt.close()
 
 print("Generated D1-D5 performance plots.")
-print("D1 mean runtimes:", {t: round(statistics.mean(d1[t]), 3) for t in threads})
+print("D1 mean runtimes:", {t: round(seconds, 3) for t, seconds in zip(threads, times)})
 print("D1 speedups:", {t: round(s, 3) for t, s in zip(threads, speedup)})
 print("D1 efficiencies (%):", {t: round(e, 1) for t, e in zip(threads, efficiency)})
 print("All plots saved in plots/")

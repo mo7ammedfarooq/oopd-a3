@@ -52,6 +52,7 @@ axes[1].legend()
 axes[1].grid(True, alpha=0.3)
 
 plt.tight_layout()
+os.makedirs("plots", exist_ok=True)
 plt.savefig("plots/e1_grid_and_sir.png", dpi=180)
 print("Saved plots/e1_grid_and_sir.png")
 print(f"Used {len(files)} seeds; grid duration range: 0–{max_day} days")

@@ -16,6 +16,7 @@ def read_runs(pattern):
         })
     return result
 
+os.makedirs("plots", exist_ok=True)
 # E3: vaccination
 groups = defaultdict(list)
 for path in glob.glob("e3_v*_s*.csv"):
