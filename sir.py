@@ -15,7 +15,7 @@ def trajectory(days=2000):
             r += 0.99 * removals
             d += 0.01 * removals
         yield day, s, i, r, d
-        if i < 1:
+        if i < 0.01:
             break
 
 

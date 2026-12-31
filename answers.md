@@ -23,7 +23,7 @@ Strong scaling was tested using a fixed workload of N=4000 and 200 simulation da
 | 1 | 47.573 | 1.000 | 100% |
 | 2 | 27.957 | 1.702 | 85.1% |
 | 4 | 20.953 | 2.270 | 56.8% |
-| 8 | 18.287 | 2.602 | 32.5% |
+| 8 | 18.287 | 2.601 | 32.5% |
 | 16 | 18.453 | 2.578 | 16.1% |
 
 The execution time decreased as the number of threads increased up to 8 threads. However, increasing the number of threads to 16 did not improve performance. In fact, the execution time increased slightly.
