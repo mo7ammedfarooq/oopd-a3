@@ -20,3 +20,11 @@ test: all
 
 clean:
 	rm -f pandemic pandemic_sequential
+
+.PHONY: demo benchmark
+
+demo: pandemic
+	python3 scripts/demo.py
+
+benchmark: all
+	python3 scripts/benchmark.py

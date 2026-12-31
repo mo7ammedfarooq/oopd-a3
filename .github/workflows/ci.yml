@@ -13,3 +13,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: make -j2 test CXX=${{ matrix.compiler }}
       - run: python3 -m py_compile scripts/*.py tests/*.py
+  sanitizers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check memory safety and undefined behavior
+        run: make -j2 test CXX=clang++ CXXFLAGS="-std=c++17 -pthread -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"

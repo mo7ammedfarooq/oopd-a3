@@ -1,18 +1,39 @@
 # Parallel Pandemic Simulation
 
-OOPD Assignment 3
+A C++17 simulation engine for studying how thread scheduling, work partitioning and disk I/O affect performance. For a fixed seed, the serial and parallel implementations produce byte-identical daily CSVs across 42 tested configurations.
 
-A C++17 grid model with susceptible, infected, recovered, vaccinated and dead states. The sequential and parallel programs use the same seed and cell coordinates to generate random decisions. Every update reads the previous grid and writes to a separate grid, so task scheduling should leave the daily checksums unchanged.
+![Two simulations with the same seed over 160 days. The adaptive lockdown reduces the peak number infected.](results/plots/comparison.gif)
 
-[Assignment report](answers.md) · [Performance tables](results/timings.md) · [Epidemic statistics](results/epidemics.md)
+**One seed, two policies.** Both panels start with ten infections on a 120 × 120 grid. The right panel cuts transmission by 70% above 2% infected and restores it below 0.5%. The curves share a scale. Peak infections over 160 days were 1,757 and 351 in this illustrative run (seed 42, β = 0.12). This educational model is unsuitable for public health forecasting.
 
-Use `main` for the complete assignment. Each milestone branch follows the pattern `part-<letter>-<topic>` and preserves the original work for that stage.
+## Try it locally
 
-- [`part-a-sequential-simulation`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-a-sequential-simulation)
-- [`part-b-multithreading`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-b-multithreading)
-- [`part-c-asynchronous-programming`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-c-asynchronous-programming)
-- [`part-d-performance-analysis`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-d-performance-analysis)
-- [`part-e-epidemiology`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-e-epidemiology)
+```sh
+make -j2 test
+make benchmark
+```
+
+The benchmark verifies every daily CSV field against the serial reference before measuring one, two and four workers. It fixes the workload at 1,000 × 1,000 cells, 50 days and 32 chunks. It reports medians and ranges over five runs relative to one pool worker. No Python packages are required for these two commands.
+
+To regenerate the animation, install Pillow 9.1+ and the DejaVu Sans fonts, then run `make demo`. The renderer checks each snapshot against the daily infection count and writes `build/comparison.gif`.
+
+## Engineering decisions
+
+- **Determinism.** Hashing the seed, day, cell and decision type makes each random draw independent of thread scheduling. Workers read a shared grid, write disjoint regions of a second grid and return local counts.
+- **Parallel execution.** A reusable worker pool and a thread-per-day implementation support row strips, rectangular blocks and interleaved rows. The coordinator waits before swapping buffers.
+- **Bounded I/O.** Each asynchronous snapshot owns its grid copy. When the queue fills, the simulator waits for the oldest write to limit memory use.
+
+## Measured performance
+
+| Experiment | Median result over five runs |
+| --- | --- |
+| 16 million cells × 200 days | Two pool workers reduced loop time from 11.23 s to 8.54 s (1.31× speedup over one worker). |
+| Six snapshots with 20 ms simulated latency per write | Four pending asynchronous writes reduced elapsed time from 164.5 ms blocking to 69.4 ms (58% lower). |
+| 32 independent simulations | Three concurrent single-worker runs achieved 121 runs/s versus 79 runs/s for one three-worker run at a time. |
+
+The benchmark host exposed three logical CPUs with a two-CPU quota. Four and six workers were slower than two on the largest grid. The [technical report](answers.md) covers the scaling limits, [raw measurements](results/measurements) and [110 epidemic runs](results/epidemics.md).
+
+## Repository layout
 
 | Directory | Contents |
 | --- | --- |
@@ -31,7 +52,7 @@ make test
 ./pandemic --help
 ```
 
-The [GitHub Actions workflow](.github/workflows/ci.yml) runs the tests with GCC and Clang on pushes and pull requests. Tests use temporary directories and small grids. They check daily population counts, checksums, snapshot contents, sweep results and failure handling.
+The [GitHub Actions workflow](.github/workflows/ci.yml) runs the tests with GCC and Clang on pushes and pull requests. A separate Clang job runs AddressSanitizer and UndefinedBehaviorSanitizer. Tests use temporary directories and small grids. They check daily population counts, checksums, snapshot contents, sweep results and failure handling.
 
 ## Compare Parts A and B
 
@@ -85,3 +106,13 @@ python3 scripts/plot_epidemics.py
 The first command runs 110 simulations to extinction and rejects incomplete runs. It writes per-seed records, statistics and daily trajectories under `build/`. The optional serial `--mode frontier` visits only cells that may change, which speeds up long outbreaks.
 
 The second command plots the grid, interventions and well-mixed SIR comparison. The SIR model uses Euler steps of 0.1 day and stops when the daily infected count falls below 0.01. To export the numerical solution separately, run `python3 scripts/sir.py`. For headless systems set `MPLBACKEND=Agg`.
+
+## Project history
+
+Originally developed for OOPD Assignment 3. Use `main` for the complete assignment. Each milestone branch follows the pattern `part-<letter>-<topic>` and preserves the original work for that stage.
+
+- [`part-a-sequential-simulation`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-a-sequential-simulation)
+- [`part-b-multithreading`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-b-multithreading)
+- [`part-c-asynchronous-programming`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-c-asynchronous-programming)
+- [`part-d-performance-analysis`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-d-performance-analysis)
+- [`part-e-epidemiology`](https://github.com/mo7ammedfarooq/oopd-a3/tree/part-e-epidemiology)
