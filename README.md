@@ -1,5 +1,7 @@
 # Parallel Pandemic Simulation
 
+[Launch EpidemicLab](https://epidemic-lab-taupe.vercel.app) · [Technical report](answers.md)
+
 A C++17 simulation engine for studying how thread scheduling, work partitioning and disk I/O affect performance. For a fixed seed, the serial and parallel implementations produce byte-identical daily CSVs across 42 tested configurations.
 
 ![Two simulations with the same seed over 160 days. The adaptive lockdown reduces the peak number infected.](results/plots/comparison.gif)
