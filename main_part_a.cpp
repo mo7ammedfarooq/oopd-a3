@@ -13,22 +13,7 @@
 
 using namespace std;
 
-// -------------------- PERSON --------------------
-
-enum class State {
-    Susceptible,
-    Infected,
-    Recovered,
-    Vaccinated,
-    Dead
-};
-
-struct Person {
-    State state = State::Susceptible;
-    int daysInfected = 0;
-};
-
-// -------------------- PARAMETERS --------------------
+#include "Person.h"
 
 struct Parameters {
     int N = 1000;
@@ -164,7 +149,11 @@ private:
             );
         }
 
-        sort(candidates.begin(), candidates.end());
+        // Only the lowest I0 (hash, id) pairs matter. The id breaks hash ties.
+        if (static_cast<size_t>(params.initiallyInfected) < candidates.size()) {
+            nth_element(candidates.begin(), candidates.begin() + params.initiallyInfected,
+                        candidates.end());
+        }
 
         for (int i = 0; i < params.initiallyInfected; i++) {
             int id = candidates[i].second;
@@ -371,6 +360,7 @@ public:
         }
 
         csv.close();
+        if (!csv) throw runtime_error("Failed to write simulation CSV.");
 
         cout << "\nSimulation completed.\n";
         cout << "CSV saved to: " << params.outputFile << "\n";
@@ -461,13 +451,14 @@ Parameters parseArguments(int argc, char* argv[]) {
             throw runtime_error("Unknown option: " + option);
         }
 
-        if (!ss && option != "--snapshot-mode" && option != "--output") {
+        if ((!ss || !ss.eof() ||
+             (option == "--seed" && value.find('-') != string::npos)) && option != "--snapshot-mode" && option != "--output") {
             throw runtime_error("Invalid value for " + option);
         }
     }
 
     // Validate parameters.
-    if (p.N <= 0 || p.days < 0 || p.infectiousDays <= 0 ||
+    if (p.N <= 0 || p.N > 46340 || p.days < 0 || p.infectiousDays <= 0 ||
         p.initiallyInfected < 0 || p.threads <= 0 ||
         p.chunks <= 0 || p.snapshotEvery < 0) {
         throw runtime_error("Integer parameters are outside valid ranges.");

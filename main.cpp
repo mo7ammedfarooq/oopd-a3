@@ -21,14 +21,7 @@
 
 using namespace std;
 
-// -------------------- PERSON AND PARAMETERS --------------------
-
-enum class State { Susceptible, Infected, Recovered, Vaccinated, Dead };
-
-struct Person {
-    State state = State::Susceptible;
-    int daysInfected = 0;
-};
+#include "Person.h"
 
 struct Parameters {
     int N = 1000;
@@ -196,6 +189,7 @@ void writePPM(const vector<Person>& grid, int N,
         image.write(reinterpret_cast<const char*>(rgb.data()), 3);
     }
 
+    image.close();
     if (!image.good()) {
         throw runtime_error("Failed while writing snapshot file: " + filename);
     }
@@ -235,16 +229,8 @@ private:
     using PendingSnapshot = pair<string, future<void>>;
 
     void reportSnapshotResult(PendingSnapshot& pending) {
-        try {
-            pending.second.get();
-            cout << "Snapshot saved: " << pending.first << "\n";
-        } catch (const exception& e) {
-            cerr << "Snapshot write failed (" << pending.first
-                 << "): " << e.what() << "\n";
-        } catch (...) {
-            cerr << "Snapshot write failed (" << pending.first
-                 << "): unknown error\n";
-        }
+        pending.second.get();
+        cout << "Snapshot saved: " << pending.first << "\n";
     }
 
     void saveSnapshotBlocking(int day) {
@@ -330,7 +316,11 @@ private:
             throw runtime_error("Initially infected count exceeds susceptible population.");
         }
 
-        sort(candidates.begin(), candidates.end());
+        // Only the lowest I0 (hash, id) pairs matter. The id breaks hash ties.
+        if (static_cast<size_t>(params.initiallyInfected) < candidates.size()) {
+            nth_element(candidates.begin(), candidates.begin() + params.initiallyInfected,
+                        candidates.end());
+        }
         for (int i = 0; i < params.initiallyInfected; ++i) {
             size_t id = candidates[static_cast<size_t>(i)].second;
             current[id].state = State::Infected;
@@ -427,8 +417,8 @@ private:
         if (params.partition == "strips") {
             // C horizontal row strips.
             for (int chunk = 0; chunk < C; ++chunk) {
-                int r0 = chunk * N / C;
-                int r1 = (chunk + 1) * N / C;
+                int r0 = 1LL * chunk * N / C;
+                int r1 = 1LL * (chunk + 1) * N / C;
                 tasks.emplace_back([this, r0, r1, day, betaEff]() {
                     return updateRegion(r0, r1, 0, N, day, betaEff);
                 });
@@ -448,15 +438,15 @@ private:
             // Arrange C non-overlapping rectangular blocks in a near-square grid.
             int blockRows = static_cast<int>(sqrt(static_cast<double>(C)));
             while (blockRows > 1 && C % blockRows != 0) --blockRows;
-            int blockCols = (C + blockRows - 1) / blockRows;
+            int blockCols = C / blockRows;
 
             for (int chunk = 0; chunk < C; ++chunk) {
                 int blockRow = chunk / blockCols;
                 int blockCol = chunk % blockCols;
                 int r0 = blockRow * N / blockRows;
                 int r1 = min(N, (blockRow + 1) * N / blockRows);
-                int c0 = blockCol * N / blockCols;
-                int c1 = min(N, (blockCol + 1) * N / blockCols);
+                int c0 = 1LL * blockCol * N / blockCols;
+                int c1 = 1LL * (blockCol + 1) * N / blockCols;
                 tasks.emplace_back([this, r0, r1, c0, c1, day, betaEff]() {
                     return updateRegion(r0, r1, c0, c1, day, betaEff);
                 });
@@ -649,6 +639,7 @@ public:
         finishPendingSnapshots(pendingSnapshots);
 
         csv.close();
+        if (!csv) throw runtime_error("Failed to write simulation CSV.");
         cout << "\nSimulation completed.\nCSV saved to: "
              << params.outputFile << "\n";
     }
@@ -765,6 +756,7 @@ void runParameterSweep(const Parameters& base) {
     }
 
     int completedCount = 0;
+    int failures = 0;
     bool deadlineReached = false;
     while (completedCount < static_cast<int>(runs.size())) {
         SweepCompletion result;
@@ -811,6 +803,7 @@ void runParameterSweep(const Parameters& base) {
                 cout << "Run " << r.runId << " completed: " << completedCount
                      << "/" << runs.size() << " runs done\n";
             } else {
+                ++failures;
                 cerr << "Run " << result.summary.runId << " failed: "
                      << result.error << "\n";
                 cout << completedCount << "/" << runs.size() << " runs done\n";
@@ -825,33 +818,15 @@ void runParameterSweep(const Parameters& base) {
     sharedCondition.notify_all();
     for (thread& t : workers) if (t.joinable()) t.join();
 
-    // Drain any completion that arrived as workers were shutting down.
-    while (true) {
-        SweepCompletion result;
-        {
-            lock_guard<mutex> lock(sharedMutex);
-            if (completed.empty()) break;
-            result = move(completed.front());
-            completed.pop();
-        }
-        ++completedCount;
-        if (result.error.empty()) {
-            const RunSummary& r = result.summary;
-            csv << r.runId << "," << setprecision(8) << r.beta << ","
-                << r.vaccinatedFraction << "," << r.seed << ","
-                << r.peakInfectedFraction << "," << r.peakDay << ","
-                << r.totalInfected << "," << r.totalDeaths << ","
-                << r.daysRun << "\n";
-            csv.flush();
-        }
-    }
-
+    // The consumer exits only after all active workers have published results.
     vector<int> missing;
     for (size_t i = 0; i < runs.size(); ++i) {
         if (!started[i]) missing.push_back(runs[i].runId);
     }
 
     csv.close();
+    if (!csv) throw runtime_error("Failed to write sweep CSV.");
+    if (failures) throw runtime_error(to_string(failures) + " sweep run(s) failed.");
     cout << "\nParameter sweep finished. Completed: " << completedCount
          << "/" << runs.size() << "\n";
     cout << "Results CSV: " << base.sweepOutput << "\n";
@@ -869,13 +844,14 @@ void runParameterSweep(const Parameters& base) {
 
 vector<double> parseDoubleList(const string& value) {
     vector<double> values;
+    if (value.empty() || value.back() == ',') throw runtime_error("Empty sweep item.");
     stringstream stream(value);
     string item;
     while (getline(stream, item, ',')) {
         if (item.empty()) throw runtime_error("Empty value in sweep list.");
         size_t used = 0;
         double parsed = stod(item, &used);
-        if (used != item.size()) throw runtime_error("Invalid number in sweep list: " + item);
+        if (!isfinite(parsed) || used != item.size()) throw runtime_error("Invalid number in sweep list: " + item);
         values.push_back(parsed);
     }
     if (values.empty()) throw runtime_error("Sweep list cannot be empty.");
@@ -884,10 +860,11 @@ vector<double> parseDoubleList(const string& value) {
 
 vector<uint64_t> parseSeedList(const string& value) {
     vector<uint64_t> values;
+    if (value.empty() || value.back() == ',') throw runtime_error("Empty sweep item.");
     stringstream stream(value);
     string item;
     while (getline(stream, item, ',')) {
-        if (item.empty() || item[0] == '-') throw runtime_error("Invalid seed in sweep list.");
+        if (item.empty() || item.find('-') != string::npos) throw runtime_error("Invalid seed in sweep list.");
         size_t used = 0;
         unsigned long long parsed = stoull(item, &used);
         if (used != item.size()) throw runtime_error("Invalid seed in sweep list: " + item);
@@ -901,7 +878,7 @@ vector<uint64_t> parseSeedList(const string& value) {
 
 void printHelp() {
     cout << R"(
-Pandemic Simulation - Parts A and B
+Pandemic Simulation - Parallel simulation and sweeps
 
 Options:
   --N VALUE                 Grid size (default: 1000)
@@ -993,7 +970,8 @@ Parameters parseArguments(int argc, char* argv[]) {
         else if (option == "--sweep-output") p.sweepOutput = value;
         else throw runtime_error("Unknown option: " + option);
 
-        if (!ss && option != "--mode" && option != "--partition" &&
+        if ((!ss || !ss.eof() ||
+             (option == "--seed" && value.find('-') != string::npos)) && option != "--mode" && option != "--partition" &&
             option != "--snapshot-mode" && option != "--output" &&
             option != "--sweep-beta" && option != "--sweep-v" &&
             option != "--sweep-seeds" && option != "--sweep-output") {
