@@ -1,28 +1,15 @@
-# Compiled executables
+# Binaries and local experiment output
 /pandemic
 /pandemic_sequential
-
-# Generated experiment data
-*.csv
-*.ppm
-timing.txt
-
-# Generated plots
-/plots/
-
-# Build and temporary files
 /build/
-*.tmp
-*.log
+/*.csv
+/*.ppm
 
-# Python environment and cache
+# Development environment
 .venv/
 __pycache__/
-*.pyc
-
-# Documents excluded from GitHub
-*.pdf
-
-# macOS and IDE files
+*.py[cod]
+*.log
+*.tmp
 .DS_Store
 .vscode/

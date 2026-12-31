@@ -12,6 +12,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make -j2 test CXX=${{ matrix.compiler }}
-      - run: |
-          bash -n run_d1.sh
-          python3 -m py_compile *.py
+      - run: python3 -m py_compile scripts/*.py tests/*.py

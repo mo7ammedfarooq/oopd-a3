@@ -1,24 +1,22 @@
 CXX = g++
 CXXFLAGS = -std=c++17 -pthread -Wall -Wextra -O2
+HEADERS = src/Person.h src/Snapshot.h
 
-TARGET = pandemic
-SOURCE = main.cpp
+.PHONY: all run test clean
 
-all: $(TARGET) pandemic_sequential
+all: pandemic pandemic_sequential
 
-$(TARGET): $(SOURCE) Person.h Snapshot.h
-	$(CXX) $(CXXFLAGS) $(SOURCE) -o $(TARGET)
+pandemic: src/main.cpp $(HEADERS)
+	$(CXX) $(CXXFLAGS) $< -o $@
 
-run: $(TARGET)
-	./$(TARGET)
+pandemic_sequential: src/main_part_a.cpp $(HEADERS)
+	$(CXX) $(CXXFLAGS) $< -o $@
 
-clean:
-	rm -f $(TARGET) pandemic_sequential
-
-.PHONY: all run clean test
-
-pandemic_sequential: main_part_a.cpp Person.h Snapshot.h
-	$(CXX) $(CXXFLAGS) main_part_a.cpp -o $@
+run: pandemic
+	./pandemic
 
 test: all
 	python3 tests/test_simulation.py
+
+clean:
+	rm -f pandemic pandemic_sequential

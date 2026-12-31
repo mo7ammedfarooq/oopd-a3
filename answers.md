@@ -24,21 +24,21 @@ Grid updates require no locks. The reusable pool uses a mutex to protect queue o
 
 The cloud machine exposed an Intel Xeon Platinum 8573C with three reported cores and three logical CPUs, subject to a two-CPU scheduling quota. The host's full physical topology was unavailable. Linux reported 96 KiB L1 data, 64 KiB L1 instruction, 4 MiB L2 and 260 MiB L3 in aggregate. The container memory limit was 8 GiB. The build used Debian 13, GCC 14.2.0, C++17, pthreads and -O2.
 
-Each setting uses five repetitions on this machine. The [timing tables](timings.md) give the median and minimum–maximum range. Raw rows appear in [measurements](measurements). Fixed-day loop timers exclude grid construction, ordinary CSV output, checksums and console output. D5 includes snapshot work and draining. D4 times the batch after constructing all grids and pools. Thread creation within the thread-per-day loop is included. Absolute timings can vary on shared hardware.
+Each setting uses five repetitions on this machine. The [timing tables](results/timings.md) give the median and minimum–maximum range. Raw rows appear in [measurements](results/measurements). Fixed-day loop timers exclude grid construction, ordinary CSV output, checksums and console output. D5 includes snapshot work and draining. D4 times the batch after constructing all grids and pools. Thread creation within the thread-per-day loop is included. Absolute timings can vary on shared hardware.
 
 ### D1 and D2 · Scaling
 
-![Speedup and efficiency](plots/scaling.png)
+![Speedup and efficiency](results/plots/scaling.png)
 
 For 4,000 × 4,000 cells and 200 days, two workers gave the best median, 8.54 s against 11.23 s for one. Speedup declined to 1.14× at six workers. Fitting Amdahl's law to the two-worker result predicts 1.67× at six. The Karp–Flatt fraction (T/S − 1)/(T − 1) rose from 0.521 to 0.855, consistent with growing overhead. Above three exposed cores scheduling cannot add physical resources, and the quota can constrain execution even sooner.
 
 Weak scaling used roughly 514² cells per worker for 30 days, 10 initial infections per worker and widths rounded to a multiple of 64 plus the two edges. Efficiency T₁/Tₚ fell from 60.3% at two workers to 32.6% at six. Gustafson's scaled speedup p − f(p − 1) approaches p for a small fixed serial fraction. Here the CPU quota, task scheduling and larger working sets limit that gain. Larger grids also increase pressure on caches and shared memory bandwidth. These timings alone cannot separate those effects.
 
-An [exploratory series](measurements/unaligned.csv) used N = round(500√T) and ten initial infections overall. It gave 192% at T = 2. The number of cells left outside full 64-cell strips and the infection density changed with T, making those timings a poor comparison. The aligned series controls both effects approximately.
+An [exploratory series](results/measurements/unaligned.csv) used N = round(500√T) and ten initial infections overall. It gave 192% at T = 2. The number of cells left outside full 64-cell strips and the infection density changed with T, making those timings a poor comparison. The aligned series controls both effects approximately.
 
 ### D3 · Work division
 
-![Chunks, partitions and execution strategies](plots/work_units.png)
+![Chunks, partitions and execution strategies](results/plots/work_units.png)
 
 With three workers, six chunks gave the best median (73.3 ms) on a 750 × 750 grid. Small differences between nearby settings should be interpreted against their ranges. More chunks can spread uneven work but also require more tasks and futures. With 48 chunks, interleaving and strips took 80 and 82 ms. Blocks took 399 ms. Narrow blocks interrupt continuous row traversal and prevent many 64-cell skips, so this comparison includes the interaction with that optimization.
 
@@ -46,7 +46,7 @@ The first tested grid where pooling beat sequential execution was N = 200. Creat
 
 ### D4 and D5 · Concurrent runs and snapshots
 
-![Throughput and snapshot timing](plots/throughput_io.png)
+![Throughput and snapshot timing](results/plots/throughput_io.png)
 
 For 32 runs of 200 × 200 cells and 20 days, one three-worker run at a time took 0.408 s (78.5 runs/s). Three concurrent one-worker runs took 0.264 s (121.3 runs/s). Smaller pools reduced daily synchronization. Static assignment gives one lane fewer runs here. With variable extinction times, dynamic assignment could better balance long outbreaks. Preparing all 32 pairs of grids uses about 19.5 MiB for cells alone and avoids timing initialization.
 
@@ -54,11 +54,11 @@ On a 300 × 300 grid over 30 days, K = 5 and 20 ms latency raised median time fr
 
 ## E · Epidemic outcomes
 
-All 110 runs reached zero infections. Each setting uses seeds 1–10, a 500 × 500 grid and ten initial infections. The [summary](epidemics.md) gives means and sample standard deviations for every setting. The [per-seed data](epidemics.csv) include all final case and death counts. Cumulative cases at extinction equal recovered plus dead.
+All 110 runs reached zero infections. Each setting uses seeds 1–10, a 500 × 500 grid and ten initial infections. The [summary](results/epidemics.md) gives means and sample standard deviations for every setting. The [per-seed data](results/epidemics.csv) include all final case and death counts. Cumulative cases at extinction equal recovered plus dead.
 
 ### E1 and E5 · Default grid and well-mixed comparison
 
-![Mean daily population counts and infectious population compared with SIR](plots/e1_grid_and_sir.png)
+![Mean daily population counts and infectious population compared with SIR](results/plots/e1_grid_and_sir.png)
 
 The default grid uses β = 0.08, d = 7 days and mortality 0.01. Lockdown reduces transmission to 0.024 above 2% infected and lifts below 0.5%. The mean of the ten individual peaks was 5,238.4 ± 64.4 people on day 245.6 ± 80.2. Extinction took 796.1 ± 136.2 days. The graph holds extinct populations constant when averaging runs of unequal length. The peak of that average curve can differ from the mean of individual peaks.
 
@@ -66,7 +66,7 @@ The well-mixed comparison starts at S = 249,990 and I = 10. At each Euler step o
 
 ### E2–E4 · Transmission, vaccination and interventions
 
-![Outbreak duration, vaccination, peak height and peak timing](plots/interventions.png)
+![Outbreak duration, vaccination, peak height and peak timing](results/plots/interventions.png)
 
 At β = 0.02 and 0.03, mean extinction times were 41.4 and 115.1 days. At 0.04, duration rose to 2,540.8 ± 868.0 days. The transition from short to sustained outbreaks lies between 0.03 and 0.04 on this tested grid. Ending at 2,000 days would have censored several long outbreaks.
 

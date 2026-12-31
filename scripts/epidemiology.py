@@ -35,11 +35,11 @@ def run(pair):
 with ThreadPoolExecutor(2) as pool:
     data = list(pool.map(run, [(s, i) for s in settings for i in range(1, 11)]))
 metrics = ['days', 'peak', 'peak_day', 'cases', 'deaths']
-with open('epidemics.csv', 'w') as output:
-    writer = csv.writer(output)
+with open('build/epidemics.csv', 'w') as output:
+    writer = csv.writer(output, lineterminator='\n')
     writer.writerow(['setting', 'seed', *metrics])
     writer.writerows(data)
-with open('epidemics.md', 'w') as report:
+with open('build/epidemics.md', 'w') as report:
     print('# Part E · Ten seeds per setting\n', file=report)
     print('Mean ± sample standard deviation. Peak and cases count people.\n', file=report)
     print('|Setting|Days|Peak|Peak day|Cases|Deaths|', file=report)

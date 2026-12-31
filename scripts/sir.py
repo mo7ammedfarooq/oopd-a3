@@ -1,5 +1,6 @@
 """Part E.5 homogeneous mixing model, with deaths tracked separately."""
 import csv
+from pathlib import Path
 
 
 def trajectory(days=2000):
@@ -20,7 +21,8 @@ def trajectory(days=2000):
 
 
 if __name__ == "__main__":
-    with open("e5_sir.csv", "w", newline="") as output:
+    Path("build").mkdir(exist_ok=True)
+    with open("build/e5_sir.csv", "w", newline="") as output:
         writer = csv.writer(output)
         writer.writerow(["day", "S", "I", "R", "D"])
         writer.writerows(trajectory())

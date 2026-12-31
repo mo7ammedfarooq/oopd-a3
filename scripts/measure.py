@@ -42,12 +42,12 @@ def cases():
                 '--io-latency', latency, '--max-pending', q]
 
 
-Path('measurements').mkdir(exist_ok=True)
+Path('build/measurements').mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory() as tmp:
     for group in ('D1', 'D2', 'D3', 'D4', 'D5'):
         if args.only and group != args.only:
             continue
-        with open(f'measurements/{group}.csv', 'w') as out:
+        with open(f'build/measurements/{group}.csv', 'w') as out:
             writer = csv.writer(out, lineterminator='\n')
             writer.writerow(['experiment', 'setting', 'N', 'days', 'threads', 'chunks',
                              'repeat', 'seconds'])

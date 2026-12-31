@@ -1,13 +1,19 @@
 """Generate the Part D tables and figures from five raw loop times per point."""
+import argparse
 from collections import defaultdict
 import csv
 from pathlib import Path
 from statistics import median
 import matplotlib.pyplot as plt
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--published', action='store_true',
+                    help='Read the submitted measurements instead of local runs')
+source = Path('results' if parser.parse_args().published else 'build') / 'measurements'
+
 groups = defaultdict(lambda: defaultdict(list))
 for name in ('D1', 'D2', 'D3', 'D4', 'D5'):
-    with open(f'measurements/{name}.csv') as data:
+    with open(source / f'{name}.csv') as data:
         for row in csv.DictReader(data):
             key = row['setting']
             if row['experiment'] == 'D3c':
@@ -15,7 +21,7 @@ for name in ('D1', 'D2', 'D3', 'D4', 'D5'):
             groups[row['experiment']][key].append(float(row['seconds']))
 if len(groups) != 7 or any(len(x) != 5 for group in groups.values() for x in group.values()):
     raise ValueError('Run the complete measurement suite first')
-Path('plots').mkdir(exist_ok=True)
+Path('build/plots').mkdir(parents=True, exist_ok=True)
 summary = ['# Loop timings', '', 'Five repetitions per row. Spread is the observed range.']
 times = {}
 for group, samples in groups.items():
@@ -39,13 +45,13 @@ summary.extend(['', '## Scaling', '', '|T|Speedup|Efficiency|Karp–Flatt|Amdahl
 for t, s, e, a, w in zip(threads, speed, eff, amdahl, weak_eff):
     fraction = f'{(t/s-1)/(t-1):.4f}' if t > 1 else '—'
     summary.append(f'|{t}|{s:.3f}|{e:.1%}|{fraction}|{a:.3f}|{w:.1%}|')
-Path('timings.md').write_text('\n'.join(summary)+'\n')
+Path('build/timings.md').write_text('\n'.join(summary)+'\n')
 
 
 def save(fig, filename):
     for ax in fig.axes:
         ax.grid(axis='y', alpha=.22)
-    fig.savefig(f'plots/{filename}.png', dpi=150)
+    fig.savefig(f'build/plots/{filename}.png', dpi=150)
     plt.close(fig)
 
 

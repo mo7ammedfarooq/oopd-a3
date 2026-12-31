@@ -5,8 +5,8 @@ from statistics import mean, stdev
 import matplotlib.pyplot as plt
 from sir import trajectory
 
-Path('plots').mkdir(exist_ok=True)
-with open('epidemics.csv') as source:
+Path('build/plots').mkdir(parents=True, exist_ok=True)
+with open('build/epidemics.csv') as source:
     rows = list(csv.DictReader(source))
 runs = []
 for seed in range(1, 11):
@@ -26,7 +26,7 @@ for panel, title in [(ax, 'Default grid · 10 seeds'), (lower, 'Infectious popul
     panel.set(title=title, xlabel='Day', ylabel='People')
     panel.legend()
     panel.grid(alpha=.2)
-fig.savefig('plots/e1_grid_and_sir.png', dpi=150)
+fig.savefig('build/plots/e1_grid_and_sir.png', dpi=150)
 plt.close(fig)
 
 
@@ -47,4 +47,4 @@ for ax, field, title in zip(axes[1], ['peak', 'peak_day'], ['Peak infections', '
     compare(ax, ['baseline', 'masks', 'default', 'both'],
             ['Neither', 'Masks', 'Lockdown', 'Both'], field, title)
 fig.suptitle('Interventions and transmission · mean ± one sample SD')
-fig.savefig('plots/interventions.png', dpi=150)
+fig.savefig('build/plots/interventions.png', dpi=150)
