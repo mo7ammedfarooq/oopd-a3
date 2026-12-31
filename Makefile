@@ -1,6 +1,6 @@
 CXX = g++
 CXXFLAGS = -std=c++17 -pthread -Wall -Wextra -O2
-HEADERS = src/Person.h src/Snapshot.h
+HEADERS = src/Random.h src/Person.h src/Snapshot.h
 
 .PHONY: all run test clean
 
@@ -28,3 +28,7 @@ demo: pandemic
 
 benchmark: all
 	python3 scripts/benchmark.py
+
+.PHONY: wasm
+wasm:
+	zig c++ -target wasm32-freestanding -nostdlib -O3 -Wl,--no-entry -Wl,--export=start -Wl,--export=step -Wl,--export-memory web/model.cpp -o public/model.wasm

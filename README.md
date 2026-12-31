@@ -6,7 +6,15 @@ A C++17 simulation engine for studying how thread scheduling, work partitioning 
 
 **One seed, two policies.** Both panels start with ten infections on a 120 × 120 grid. The right panel cuts transmission by 70% above 2% infected and restores it below 0.5%. The curves share a scale. Peak infections over 160 days were 1,757 and 351 in this illustrative run (seed 42, β = 0.12). This educational model is unsuitable for public health forecasting.
 
-## Try it locally
+## EpidemicLab · Interactive simulator
+
+Run `npm ci && npm run dev` with Node 24. The React and TypeScript dashboard opens on day 40 of a reproducible outbreak. Reset for day zero, adjust interventions, compare opposite lockdown policies with the same seed, or export daily counts as CSV. Playback stops at extinction or day 365. The benchmarks tab displays recorded native measurements.
+
+The browser runs a single-threaded C++ implementation compiled to WebAssembly. It shares the native random-number functions and uses no backend. Run `make pandemic && node tests/web.mjs` to check daily population counts against the native simulator. The checked-in `public/model.wasm` can be rebuilt with `make wasm` using Zig 0.13.0. Rebuild it after editing the browser model or shared random functions.
+
+To deploy on Vercel, import this repository at its root with the Vite preset. The build command is `npm run build` and the output directory is `dist`. No environment variables are needed.
+
+## Try the native engine locally
 
 ```sh
 make -j2 test

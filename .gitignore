@@ -13,3 +13,7 @@ __pycache__/
 *.tmp
 .DS_Store
 .vscode/
+
+node_modules/
+dist/
+.vercel/

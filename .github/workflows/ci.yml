@@ -10,13 +10,24 @@ jobs:
       matrix:
         compiler: [g++, clang++]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: make -j2 test CXX=${{ matrix.compiler }}
       - run: python3 -m py_compile scripts/*.py tests/*.py
   sanitizers:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Check memory safety and undefined behavior
         run: make -j2 test CXX=clang++ CXXFLAGS="-std=c++17 -pthread -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: make pandemic && node tests/web.mjs
