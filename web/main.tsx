@@ -1,3 +1,5 @@
+import { Lab, Architecture } from "./Lab";
+import { Cpu, Workflow } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -213,7 +215,13 @@ function App() {
       </label>
     );
   }
-  const titles = ["Simulation", "Compare", "Benchmarks"];
+  const titles = [
+    "Simulation",
+    "Compare",
+    "Parallel Lab",
+    "Benchmarks",
+    "Architecture",
+  ];
   return (
     <>
       <header>
@@ -223,19 +231,21 @@ function App() {
             Epidemic<span>Lab</span>
           </strong>
           <nav>
-            {[Grid2X2, Columns2, ChartNoAxesColumn].map((Icon, i) => (
-              <button
-                key={i}
-                className={i === tab ? "active" : ""}
-                onClick={() => {
-                  page(i);
-                  play(false);
-                }}
-              >
-                <Icon />
-                {titles[i]}
-              </button>
-            ))}
+            {[Grid2X2, Columns2, Cpu, ChartNoAxesColumn, Workflow].map(
+              (Icon, i) => (
+                <button
+                  key={i}
+                  className={i === tab ? "active" : ""}
+                  onClick={() => {
+                    page(i);
+                    play(false);
+                  }}
+                >
+                  <Icon />
+                  {titles[i]}
+                </button>
+              ),
+            )}
           </nav>
           <a href={repo}>
             GitHub <ExternalLink />
@@ -247,9 +257,13 @@ function App() {
           <div>
             <h1>
               {
-                ["Simulation studio", "Compare scenarios", "Engine benchmarks"][
-                  tab
-                ]
+                [
+                  "Simulation studio",
+                  "Compare scenarios",
+                  "Parallel Lab",
+                  "Engine benchmarks",
+                  "Architecture",
+                ][tab]
               }
             </h1>
             <p>
@@ -257,12 +271,14 @@ function App() {
                 [
                   "Explore how an outbreak spreads through a population.",
                   "Same seed and parameters, with opposite lockdown policies.",
+                  "Divide the grid, run real Web Workers and verify each day against sequential execution.",
                   "Native C++17 results · Median of five runs on a two-CPU quota.",
+                  "From a seeded population to a verified parallel result.",
                 ][tab]
               }
             </p>
           </div>
-          {tab !== 2 && (
+          {tab < 2 && (
             <button onClick={download}>
               <Download />
               Export CSV
@@ -270,6 +286,10 @@ function App() {
           )}
         </div>
         {tab === 2 ? (
+          <Lab module={model} config={c} />
+        ) : tab === 4 ? (
+          <Architecture />
+        ) : tab === 3 ? (
           <Bench />
         ) : (
           <div className="layout">

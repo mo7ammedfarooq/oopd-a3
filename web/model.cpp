@@ -30,16 +30,19 @@ extern "C" unsigned char* start(int size, int key, double coverage) {
 }
 
 // Infected ages use 1, 5, 6, ... 10. States 2–4 are recovered, vaccinated, dead.
-extern "C" unsigned char* step(double beta, int lockdown) {
-    if (active > .02*n*n) locked=true;
-    if (active < .005*n*n) locked=false;
-    if (lockdown && locked) beta *= .3;
+extern "C" unsigned char* buffer(int index) { return cells[index]; }
+
+// Both the serial engine and browser workers execute this same cell rule.
+extern "C" int region(int n, int key, int t, double beta,
+                      int top, int bottom, int left, int right, int stride,
+                      int source) {
+    auto cur=cells[source];
+    auto out=cells[1-source];
+    int infected=0;
     double probability[9]={};
     for(int i=1;i<=8;++i) probability[i]=1-(1-probability[i-1])*(1-beta);
-    auto cur=cells[day%2];
-    auto next=cells[++day%2];
-    active=0;
-    for(int i=0;i<n*n;++i) {
+    for (int r=top;r<bottom;r+=stride) {
+      for (int i=r*n+left;i<r*n+right;++i) {
         int state=cur[i];
         if (!state) {
             int count=0;
@@ -49,12 +52,22 @@ extern "C" unsigned char* step(double beta, int lockdown) {
                         int v=cur[y*n+x];
                         count+=v==1 || v>=5;
                     }
-            if(count && random01(seed,day,i,0)<probability[count]) state=1;
-        } else if(state==10) state=random01(seed,day,i,1)<.01 ? 4 : 2;
+            if(count && random01(key,t,i,0)<probability[count]) state=1;
+        } else if(state==10) state=random01(key,t,i,1)<.01 ? 4 : 2;
         else if(state==1) state=5;
         else if(state>=5) ++state;
-        next[i]=state;
-        active+=state==1 || state>=5;
+        out[i]=state;
+        infected+=state==1 || state>=5;
+      }
     }
-    return next;
+    return infected;
+}
+
+extern "C" unsigned char* step(double beta, int lockdown) {
+    if (active > .02*n*n) locked=true;
+    if (active < .005*n*n) locked=false;
+    if (lockdown && locked) beta *= .3;
+    active=region(n,seed,day+1,beta,0,n,0,n,1,day%2);
+    ++day;
+    return cells[day%2];
 }

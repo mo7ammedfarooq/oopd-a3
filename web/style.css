@@ -488,3 +488,52 @@ footer a {
     padding-top: 12px;
   }
 }
+.lab label {
+  margin: 16px 0;
+}
+.lab table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+.lab th,
+.lab td {
+  padding: 12px 8px;
+  border-bottom: 1px solid #dde5eb;
+}
+.lab th {
+  color: #64748b;
+  font-size: 12px;
+}
+.lab .legend {
+  margin: 12px 0;
+  gap: 10px;
+}
+@media (max-width: 1100px) {
+  nav button {
+    padding: 7px;
+    font-size: 12px;
+  }
+  nav {
+    gap: 2px;
+  }
+}
+@media (max-width: 850px) {
+  nav {
+    flex-wrap: wrap;
+  }
+  .lab section {
+    order: 0;
+  }
+  .lab .dual {
+    grid-template-columns: 1fr;
+    font-size: 14px;
+  }
+  nav button {
+    height: 38px;
+  }
+  nav svg.lucide {
+    display: none;
+  }
+}

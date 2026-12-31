@@ -12,7 +12,9 @@ A C++17 simulation engine for studying how thread scheduling, work partitioning 
 
 Run `npm ci && npm run dev` with Node 24. The React and TypeScript dashboard opens on day 40 of a reproducible outbreak. Reset for day zero, adjust interventions, compare opposite lockdown policies with the same seed, or export daily counts as CSV. Playback stops at extinction or day 365. The benchmarks tab displays recorded native measurements.
 
-The browser runs a single-threaded C++ implementation compiled to WebAssembly. It shares the native random-number functions and uses no backend. Run `make pandemic && node tests/web.mjs` to check daily population counts against the native simulator. The checked-in `public/model.wasm` can be rebuilt with `make wasm` using Zig 0.13.0. Rebuild it after editing the browser model or shared random functions.
+Open **Parallel Lab** to compare sequential WebAssembly, one new Web Worker per chunk each day and a persistent worker pool. Choose strips, blocks or interleaved rows. Colors show actual worker assignments for the selected mode. All modes run on the same seeded grid and are checked cell by cell after every day. The lab reports single-run times including dispatch and worker startup. Compare multiple runs before drawing conclusions. Shared buffers are used when cross-origin isolation is available, with message passing elsewhere.
+
+The Simulation and Compare tabs use single-threaded WebAssembly. It shares the native random-number functions and uses no backend. Run `make pandemic && node tests/web.mjs` to check daily population counts against the native simulator. The checked-in `public/model.wasm` can be rebuilt with `make wasm` using Zig 0.13.0. Rebuild it after editing the browser model or shared random functions.
 
 To deploy on Vercel, import this repository at its root with the Vite preset. The build command is `npm run build` and the output directory is `dist`. No environment variables are needed.
 

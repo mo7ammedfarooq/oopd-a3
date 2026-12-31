@@ -31,4 +31,4 @@ benchmark: all
 
 .PHONY: wasm
 wasm:
-	zig c++ -target wasm32-freestanding -nostdlib -O3 -Wl,--no-entry -Wl,--export=start -Wl,--export=step -Wl,--export-memory web/model.cpp -o public/model.wasm
+	zig c++ -target wasm32-freestanding -nostdlib -O3 -Wl,--no-entry -Wl,--export=start -Wl,--export=step -Wl,--export=region -Wl,--export=buffer -Wl,--export-memory web/model.cpp -o public/model.wasm
