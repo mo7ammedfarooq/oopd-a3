@@ -35,18 +35,27 @@ In `thread` mode each chunk gets a new thread every day. In `pool` mode a fixed 
 
 Snapshots are binary PPM files named by day. Each pending write owns a copy of the grid. The sweep uses one sequential simulation per worker. Sort by run ID when comparing results. A time limit in seconds stops new starts while active runs finish.
 
-## Parts D and E · Experiments
+## Part D · Reproduce the performance study
 
-See [results and limitations](answers.md). Plotting requires Matplotlib. Run `python3 plot_performance.py` to render the historical data. D1 uses local `d1_results.csv` when present. To collect new D1 timings, run `bash run_d1.sh` on a machine with /usr/bin/time. This launches 15 large runs of 4000 × 4000 cells for 200 days.
-
-To generate a fresh E1 grid comparison with the E5 model, run in a clean results directory with the scripts and executable available.
+Use Python 3.9+ and Matplotlib. The commands below reproduce the three-core configuration used for [the report](answers.md). Replace the two counts with the physical and logical cores on your machine. Run on an otherwise idle machine. The full study takes several minutes and replaces the measurement CSVs and graphs.
 
 ```sh
-for seed in $(seq 1 10); do
-  ./pandemic --N 500 --days 2000 --seed "$seed" --mode pool --threads 4 --chunks 16 --output "e1_seed_$seed.csv"
-done
-python3 sir.py
-python3 plot_e1.py
+python3 measure.py 3 3
+python3 plot_performance.py
 ```
 
-The SIR calculation uses Euler steps of 0.1 day and stops at a daily infected count below 0.01. For E3 and E4, `python3 plot_e3_e4.py` expects 500 × 500 grid files named like `e3_v0.2_s1.csv` and `e4_baseline_1.csv` with at least two seeds per group. E4 groups are baseline, masks, lockdown and both. The original per-seed CSV files are absent from Git.
+For a single section use `python3 measure.py 3 3 --only D3`, or `bash run_d1.sh 3 3` for D1. Render the graphs after collecting all five sections on the same machine. The [raw data](measurements) record the parameters and all five repetitions. In D5 the setting encodes mode, delay in milliseconds, interval K and queue limit Q.
+
+Both binaries accept `--benchmark --fixed-days` to print elapsed loop seconds without daily output. The parallel binary also accepts `--batch-workers R` to time 32 fixed-length runs using R pools of `--threads T` workers. All 32 grids are prepared before that timer starts. Use a modest grid size as in the D4 script.
+
+## Part E · Reproduce the epidemic study
+
+```sh
+python3 epidemiology.py
+python3 sir.py
+python3 plot_epidemics.py
+```
+
+The first command runs 110 simulations to extinction and writes per-seed summaries, [statistics](epidemics.md) and daily CSVs in `build/epidemics`. It rejects incomplete runs. The optional serial `--mode frontier` visits only cells that may change, which speeds up long outbreaks. The SIR comparison uses Euler steps of 0.1 day and stops at a daily infected count below 0.01. The final command plots the grid, well-mixed comparison and intervention results. For headless systems set `MPLBACKEND=Agg`.
+
+The original scripts `plot_e1.py` and `plot_e3_e4.py` accept the older CSV naming convention. The current pipeline uses `plot_epidemics.py` for all Part E plots.
